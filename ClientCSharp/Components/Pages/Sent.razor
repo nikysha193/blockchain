@@ -1,0 +1,367 @@
+@page "/sent"
+@rendermode InteractiveServer
+
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Authorization
+@using ClientCSharp.Network
+
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>Sent Documents</PageTitle>
+
+
+<div class="page">
+
+    <div class="shell">
+
+        <button class="back"
+                @onclick="Back">
+            ← Dashboard
+        </button>
+
+
+        <div class="heading">
+
+            <span>
+                OUTGOING TRANSFERS
+            </span>
+
+            <h1>
+                Sent documents
+            </h1>
+
+            <p>
+                Track documents you have already sent
+                and their current verification status.
+            </p>
+
+        </div>
+
+
+        @if (!string.IsNullOrWhiteSpace(message))
+        {
+            <div class="box">
+                @message
+            </div>
+        }
+
+
+        @if (loading)
+        {
+            <div class="box">
+                Loading...
+            </div>
+        }
+        else if (documents.Count == 0)
+        {
+            <div class="box">
+                No sent documents yet.
+            </div>
+        }
+        else
+        {
+            <div class="list">
+
+                @foreach (var document in documents)
+                {
+                    <div class="card">
+
+                        <div>
+                            <strong>
+                                @document.OriginalFileName
+                            </strong>
+
+                            <small>
+                                To @document.ReceiverUsername
+                                · @FormatFileSize(document.FileSize)
+                                · @document.CreatedAt
+                            </small>
+                        </div>
+
+
+                        <span class="status">
+                            @document.Status
+                        </span>
+
+                    </div>
+                }
+
+            </div>
+        }
+
+    </div>
+
+</div>
+
+
+<style>
+
+    .page {
+        min-height: 100vh;
+        width: 100vw;
+        margin-left: calc(50% - 50vw);
+        padding: 40px 24px 70px;
+        background: #0b131c;
+        color: #f2f4f5;
+        font-family: Inter, "Segoe UI", Arial, sans-serif;
+    }
+
+    .shell {
+        width: min(900px, 100%);
+        margin: 0 auto;
+    }
+
+    .back {
+        border: 0;
+        background: transparent;
+        color: #9db0bf;
+        cursor: pointer;
+        margin-bottom: 34px;
+    }
+
+    .heading span {
+        color: #86a7bf;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1.2px;
+    }
+
+    .heading h1 {
+        margin: 10px 0;
+        font-size: 38px;
+    }
+
+    .heading p {
+        margin: 0 0 28px;
+        color: #9cabb7;
+    }
+
+    .box {
+        padding: 18px;
+        border: 1px solid #334958;
+        border-radius: 12px;
+        background: #111d27;
+        color: #aebbc5;
+        margin-bottom: 12px;
+    }
+
+    .list {
+        display: grid;
+        gap: 11px;
+    }
+
+    .card {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 18px;
+        padding: 18px;
+        border: 1px solid #304554;
+        border-radius: 12px;
+        background: #111d27;
+    }
+
+    .card strong {
+        display: block;
+        font-size: 14px;
+    }
+
+    .card small {
+        display: block;
+        margin-top: 6px;
+        color: #8294a2;
+    }
+
+    .status {
+        flex-shrink: 0;
+        padding: 7px 10px;
+        border-radius: 8px;
+        background: #233a4b;
+        color: #a9c7da;
+        font-size: 10px;
+    }
+
+</style>
+
+
+@code
+{
+    private static readonly JsonSerializerOptions JsonOptions =
+        new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+
+    private string sessionToken =
+        "";
+
+
+    private bool loading =
+        true;
+
+
+    private string message =
+        "";
+
+
+    private List<SentDocument> documents =
+        new();
+
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state =
+            await AuthenticationStateProvider
+                .GetAuthenticationStateAsync();
+
+
+        if (state.User.Identity?.IsAuthenticated !=
+            true)
+        {
+            NavigationManager.NavigateTo(
+                "/login",
+                true
+            );
+
+            return;
+        }
+
+
+        sessionToken =
+            state.User.FindFirst(
+                "sessionToken"
+            )?.Value ?? "";
+
+
+        await Load();
+    }
+
+
+    private async Task Load()
+    {
+        try
+        {
+            string request =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        action =
+                            "get_sent",
+
+                        sessionToken =
+                            sessionToken
+                    }
+                );
+
+
+            var socket =
+                new ClientSocket();
+
+
+            string json =
+                await socket.SendAsync(
+                    request
+                );
+
+
+            SentResponse? response =
+                JsonSerializer.Deserialize<
+                    SentResponse
+                >(
+                    json,
+                    JsonOptions
+                );
+
+
+            if (response == null ||
+                !response.Success)
+            {
+                message =
+                    response?.Message
+                    ?? "Could not load sent documents.";
+
+                return;
+            }
+
+
+            documents =
+                response.Documents
+                ?? new();
+        }
+
+        catch
+        {
+            message =
+                "Could not connect to Server.";
+        }
+
+        finally
+        {
+            loading =
+                false;
+        }
+    }
+
+
+    private void Back()
+    {
+        NavigationManager.NavigateTo(
+            "/dashboard"
+        );
+    }
+
+
+    private static string FormatFileSize(
+        long bytes
+    )
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} B";
+        }
+
+
+        if (bytes < 1024 * 1024)
+        {
+            return
+                $"{bytes / 1024.0:F1} KB";
+        }
+
+
+        return
+            $"{bytes / (1024.0 * 1024.0):F1} MB";
+    }
+
+
+    private class SentResponse
+    {
+        public bool Success { get; set; }
+
+        public string Message { get; set; } =
+            "";
+
+        public List<SentDocument>? Documents { get; set; }
+    }
+
+
+    private class SentDocument
+    {
+        public int Id { get; set; }
+
+        public string ReceiverUsername { get; set; } =
+            "";
+
+        public string OriginalFileName { get; set; } =
+            "";
+
+        public long FileSize { get; set; }
+
+        public string Status { get; set; } =
+            "";
+
+        public string CreatedAt { get; set; } =
+            "";
+    }
+}

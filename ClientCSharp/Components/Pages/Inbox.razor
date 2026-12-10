@@ -1,0 +1,899 @@
+@page "/inbox"
+@rendermode InteractiveServer
+
+@using System.Net.Sockets
+@using System.Security.Cryptography
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Authorization
+@using ClientCSharp.Network
+@using ClientCSharp.Auth
+@using ClientCSharp.Security
+
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject DownloadTicketStore DownloadTicketStore
+@inject NavigationManager NavigationManager
+
+<PageTitle>Inbox</PageTitle>
+
+
+<div class="page">
+
+    <div class="shell">
+
+        <div class="top-row">
+
+            <button class="back"
+                    @onclick="Back">
+                ← Dashboard
+            </button>
+
+            <button class="refresh"
+                    @onclick="LoadInbox"
+                    disabled="@loading">
+                Refresh
+            </button>
+
+        </div>
+
+
+        <div class="heading">
+
+            <span>
+                SECURE INBOX
+            </span>
+
+            <h1>
+                Received documents
+            </h1>
+
+            <p>
+                Documents sent to your account.
+                Verification decrypts the file and compares
+                its SHA-256 hash with the original hash.
+            </p>
+
+        </div>
+
+
+        @if (!string.IsNullOrWhiteSpace(pageMessage))
+        {
+            <div class="message">
+                @pageMessage
+            </div>
+        }
+
+
+        @if (loading)
+        {
+            <div class="empty">
+                Loading inbox...
+            </div>
+        }
+        else if (documents.Count == 0)
+        {
+            <div class="empty">
+                No documents received yet.
+            </div>
+        }
+        else
+        {
+            <div class="list">
+
+                @foreach (var document in documents)
+                {
+                    <div class="document-card">
+
+                        <div class="doc-icon">
+                            DOC
+                        </div>
+
+
+                        <div class="doc-main">
+
+                            <div class="doc-name">
+                                @document.OriginalFileName
+                            </div>
+
+                            <div class="doc-meta">
+                                From @document.SenderUsername
+                                · @FormatFileSize(document.FileSize)
+                                · @document.CreatedAt
+                            </div>
+
+                        </div>
+
+
+                        <div class="status @StatusClass(document)">
+                            @DisplayStatus(document)
+                        </div>
+
+
+                        <div class="actions">
+
+                            <button class="verify"
+                                    disabled="@document.Working"
+                                    @onclick="() => VerifyDocument(document)">
+
+                                @if (document.Working)
+                                {
+                                    <span>
+                                        Checking...
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span>
+                                        Open & Verify
+                                    </span>
+                                }
+
+                            </button>
+
+
+                            @if (!string.IsNullOrWhiteSpace(
+                                    document.DownloadUrl
+                                ))
+                            {
+                                <a class="download"
+                                   href="@document.DownloadUrl"
+                                   download
+                                   data-enhance-nav="false">
+                                    Download
+                                </a>
+                            }
+
+                        </div>
+
+                    </div>
+                }
+
+            </div>
+        }
+
+    </div>
+
+</div>
+
+
+<style>
+
+    .page {
+        min-height: 100vh;
+        width: 100vw;
+        margin-left: calc(50% - 50vw);
+        padding: 40px 24px 70px;
+        background: #0b131c;
+        color: #f2f4f5;
+        font-family: Inter, "Segoe UI", Arial, sans-serif;
+    }
+
+    .page * {
+        box-sizing: border-box;
+    }
+
+    .shell {
+        width: min(1000px, 100%);
+        margin: 0 auto;
+    }
+
+    .top-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 34px;
+    }
+
+    .back,
+    .refresh {
+        border: none;
+        background: transparent;
+        color: #9db0bf;
+        cursor: pointer;
+        font-size: 13px;
+    }
+
+    .back:hover,
+    .refresh:hover {
+        color: white;
+    }
+
+    .heading {
+        margin-bottom: 28px;
+    }
+
+    .heading span {
+        color: #86a7bf;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1.2px;
+    }
+
+    .heading h1 {
+        margin: 10px 0 10px;
+        font-size: 38px;
+    }
+
+    .heading p {
+        max-width: 670px;
+        margin: 0;
+        color: #9cabb7;
+        line-height: 1.55;
+        font-size: 14px;
+    }
+
+    .message,
+    .empty {
+        padding: 18px;
+        border: 1px solid #334958;
+        border-radius: 12px;
+        background: #111d27;
+        color: #aebbc5;
+        margin-bottom: 18px;
+    }
+
+    .list {
+        display: grid;
+        gap: 12px;
+    }
+
+    .document-card {
+        display: grid;
+        grid-template-columns: 54px minmax(0, 1fr) auto auto;
+        gap: 15px;
+        align-items: center;
+        padding: 17px;
+        border: 1px solid #304554;
+        border-radius: 13px;
+        background: #111d27;
+    }
+
+    .doc-icon {
+        width: 46px;
+        height: 46px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 10px;
+        background: #243a4a;
+        color: #bad1e1;
+        font-size: 10px;
+        font-weight: 750;
+    }
+
+    .doc-main {
+        min-width: 0;
+    }
+
+    .doc-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 14px;
+        font-weight: 650;
+    }
+
+    .doc-meta {
+        margin-top: 5px;
+        color: #8496a4;
+        font-size: 11px;
+    }
+
+    .status {
+        padding: 7px 9px;
+        border-radius: 8px;
+        font-size: 10px;
+        white-space: nowrap;
+    }
+
+    .status.sent {
+        background: rgba(95, 125, 150, 0.18);
+        color: #9fc0d7;
+    }
+
+    .status.downloaded {
+        background: rgba(178, 139, 70, 0.16);
+        color: #d5ba82;
+    }
+
+    .status.verified {
+        background: rgba(73, 143, 99, 0.20);
+        color: #9fd0b0;
+    }
+
+    .status.failed {
+        background: rgba(160, 70, 70, 0.20);
+        color: #dfa0a0;
+    }
+
+    .actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .verify,
+    .download {
+        min-width: 120px;
+        height: 38px;
+        padding: 0 14px;
+        border: 1px solid #668ba6;
+        border-radius: 9px;
+        background: #263e50;
+        color: white;
+        cursor: pointer;
+        font-size: 11px;
+        text-align: center;
+        text-decoration: none;
+    }
+
+    .download {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #244536;
+        border-color: #4b8064;
+        color: #b8dec8;
+    }
+
+    .verify:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    @@media (max-width: 760px) {
+
+        .document-card {
+            grid-template-columns: 48px 1fr;
+        }
+
+        .status,
+        .actions {
+            grid-column: 2;
+            width: fit-content;
+        }
+
+    }
+
+</style>
+
+
+@code
+{
+    private static readonly JsonSerializerOptions JsonOptions =
+        new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+
+    private string sessionToken =
+        "";
+
+    private bool loading =
+        true;
+
+
+    private string pageMessage =
+        "";
+
+
+    private List<InboxDocument> documents =
+        new();
+
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authenticationState =
+            await AuthenticationStateProvider
+                .GetAuthenticationStateAsync();
+
+
+        var user =
+            authenticationState.User;
+
+
+        if (user.Identity?.IsAuthenticated !=
+            true)
+        {
+            NavigationManager.NavigateTo(
+                "/login",
+                forceLoad: true
+            );
+
+            return;
+        }
+
+
+        sessionToken =
+            user.FindFirst(
+                "sessionToken"
+            )?.Value ?? "";
+
+
+        if (string.IsNullOrWhiteSpace(
+                sessionToken
+            ))
+        {
+            NavigationManager.NavigateTo(
+                "/auth/logout",
+                forceLoad: true
+            );
+
+            return;
+        }
+
+
+        await LoadInbox();
+    }
+
+
+    private async Task LoadInbox()
+    {
+        loading =
+            true;
+
+        pageMessage =
+            "";
+
+
+        try
+        {
+            string requestJson =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        action =
+                            "get_inbox",
+
+                        sessionToken =
+                            sessionToken
+                    }
+                );
+
+
+            var socket =
+                new ClientSocket();
+
+
+            string responseJson =
+                await socket.SendAsync(
+                    requestJson
+                );
+
+
+            InboxResponse? response =
+                JsonSerializer.Deserialize<
+                    InboxResponse
+                >(
+                    responseJson,
+                    JsonOptions
+                );
+
+
+            if (response == null ||
+                !response.Success)
+            {
+                pageMessage =
+                    response?.Message
+                    ?? "Could not load inbox.";
+
+                documents =
+                    new();
+
+                return;
+            }
+
+
+            documents =
+                response.Documents
+                ?? new();
+        }
+
+        catch
+        {
+            pageMessage =
+                "Could not connect to Server.";
+        }
+
+        finally
+        {
+            loading =
+                false;
+        }
+    }
+
+
+    private async Task VerifyDocument(
+        InboxDocument document
+    )
+    {
+        if (document.Working)
+        {
+            return;
+        }
+
+
+        document.Working =
+            true;
+
+        document.LocalVerification =
+            "";
+
+        document.DownloadUrl =
+            "";
+
+
+        byte[]? decryptedBytes =
+            null;
+
+
+        try
+        {
+            string requestJson =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        action =
+                            "download_document",
+
+                        sessionToken =
+                            sessionToken,
+
+                        transferId =
+                            document.Id
+                    }
+                );
+
+
+            var socket =
+                new ClientSocket();
+
+
+            DownloadedDocumentPacket packet =
+                await socket
+                    .DownloadDocumentAsync(
+                        requestJson
+                    );
+
+
+            DownloadResponse? metadata =
+                JsonSerializer.Deserialize<
+                    DownloadResponse
+                >(
+                    packet.MetadataJson,
+                    JsonOptions
+                );
+
+
+            if (metadata == null ||
+                !metadata.Success)
+            {
+                document.LocalVerification =
+                    "Failed";
+
+                pageMessage =
+                    metadata?.Message
+                    ?? "Document could not be opened.";
+
+                return;
+            }
+
+
+            if (packet.EncryptedBytes.Length ==
+                0)
+            {
+                document.LocalVerification =
+                    "Failed";
+
+                pageMessage =
+                    "Encrypted document is empty.";
+
+                return;
+            }
+
+
+            // AES-GCM decrypt.
+            decryptedBytes =
+                DocumentCrypto.Decrypt(
+                    packet.EncryptedBytes,
+                    metadata.AesKey,
+                    metadata.AesNonce,
+                    metadata.AesTag
+                );
+
+
+            // SHA-256 снова считаем уже
+            // ПОСЛЕ расшифровки.
+            string calculatedHash =
+                Convert.ToHexString(
+                    SHA256.HashData(
+                        decryptedBytes
+                    )
+                );
+
+
+            bool verified =
+                string.Equals(
+                    calculatedHash,
+                    metadata.DocumentHash,
+                    StringComparison.OrdinalIgnoreCase
+                );
+
+
+            if (!verified)
+            {
+                document.LocalVerification =
+                    "Failed";
+
+                pageMessage =
+                    $"Verification failed for {document.OriginalFileName}.";
+
+                return;
+            }
+
+
+            // Только если Hash совпал,
+            // сообщаем Server:
+            // VERIFIED.
+            string verifyRequest =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        action =
+                            "mark_verified",
+
+                        sessionToken =
+                            sessionToken,
+
+                        transferId =
+                            document.Id
+                    }
+                );
+
+
+            string verifyResponseJson =
+                await socket.SendAsync(
+                    verifyRequest
+                );
+
+
+            BasicResponse? verifyResponse =
+                JsonSerializer.Deserialize<
+                    BasicResponse
+                >(
+                    verifyResponseJson,
+                    JsonOptions
+                );
+
+
+            if (verifyResponse == null ||
+                !verifyResponse.Success)
+            {
+                document.LocalVerification =
+                    "Failed";
+
+                pageMessage =
+                    verifyResponse?.Message
+                    ?? "Verification result could not be saved.";
+
+                return;
+            }
+
+
+            document.Status =
+                "Verified";
+
+            document.LocalVerification =
+                "Verified";
+
+
+            // Создаём одноразовый ticket
+            // для реального скачивания
+            // расшифрованного файла браузером.
+            string downloadTicket =
+                DownloadTicketStore.CreateTicket(
+                    decryptedBytes,
+                    metadata.OriginalFileName
+                );
+
+
+            document.DownloadUrl =
+                "/download?ticket="
+                + Uri.EscapeDataString(
+                    downloadTicket
+                );
+
+
+            pageMessage =
+                $"{document.OriginalFileName} decrypted successfully and SHA-256 is correct.";
+        }
+
+        catch (CryptographicException)
+        {
+            document.LocalVerification =
+                "Failed";
+
+            pageMessage =
+                "Decryption or authentication failed.";
+        }
+
+        catch (SocketException)
+        {
+            pageMessage =
+                "Could not connect to Server.";
+        }
+
+        catch
+        {
+            document.LocalVerification =
+                "Failed";
+
+            pageMessage =
+                "Document verification failed.";
+        }
+
+        finally
+        {
+            if (decryptedBytes != null)
+            {
+                CryptographicOperations.ZeroMemory(
+                    decryptedBytes
+                );
+            }
+
+
+            document.Working =
+                false;
+        }
+    }
+
+
+    private string DisplayStatus(
+        InboxDocument document
+    )
+    {
+        if (!string.IsNullOrWhiteSpace(
+                document.LocalVerification
+            ))
+        {
+            return document.LocalVerification;
+        }
+
+
+        return document.Status;
+    }
+
+
+    private string StatusClass(
+        InboxDocument document
+    )
+    {
+        string status =
+            DisplayStatus(
+                document
+            );
+
+
+        return status.ToLowerInvariant()
+            switch
+            {
+                "verified" =>
+                    "verified",
+
+                "failed" =>
+                    "failed",
+
+                "downloaded" =>
+                    "downloaded",
+
+                _ =>
+                    "sent"
+            };
+    }
+
+
+    private void Back()
+    {
+        NavigationManager.NavigateTo(
+            "/dashboard"
+        );
+    }
+
+
+    private static string FormatFileSize(
+        long bytes
+    )
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} B";
+        }
+
+
+        if (bytes < 1024 * 1024)
+        {
+            return
+                $"{bytes / 1024.0:F1} KB";
+        }
+
+
+        return
+            $"{bytes / (1024.0 * 1024.0):F1} MB";
+    }
+
+
+    private class InboxResponse
+    {
+        public bool Success { get; set; }
+
+        public string Message { get; set; } =
+            "";
+
+        public List<InboxDocument>? Documents { get; set; }
+    }
+
+
+    private class InboxDocument
+    {
+        public int Id { get; set; }
+
+        public string SenderUsername { get; set; } =
+            "";
+
+        public string OriginalFileName { get; set; } =
+            "";
+
+        public long FileSize { get; set; }
+
+        public string Status { get; set; } =
+            "";
+
+        public string CreatedAt { get; set; } =
+            "";
+
+        public bool Working { get; set; }
+
+        public string LocalVerification { get; set; } =
+            "";
+
+        public string DownloadUrl { get; set; } =
+            "";
+    }
+
+
+    private class DownloadResponse
+    {
+        public bool Success { get; set; }
+
+        public string Message { get; set; } =
+            "";
+
+        public int TransferId { get; set; }
+
+        public string OriginalFileName { get; set; } =
+            "";
+
+        public long FileSize { get; set; }
+
+        public string DocumentHash { get; set; } =
+            "";
+
+        public string AesKey { get; set; } =
+            "";
+
+        public string AesNonce { get; set; } =
+            "";
+
+        public string AesTag { get; set; } =
+            "";
+    }
+
+
+    private class BasicResponse
+    {
+        public bool Success { get; set; }
+
+        public string Message { get; set; } =
+            "";
+    }
+}

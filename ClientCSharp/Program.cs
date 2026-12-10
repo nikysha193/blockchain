@@ -1,59 +1,116 @@
 using System.Security.Claims;
+
 using ClientCSharp;
 using ClientCSharp.Auth;
 using ClientCSharp.Components;
+
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Authorization;
+
+
+// ==========================================
+// CREATE BUILDER
+// ==========================================
 
 var builder =
     WebApplication.CreateBuilder(args);
 
 
-// Подключаем Blazor с интерактивными C# компонентами.
-builder.Services.AddRazorComponents()
+// ==========================================
+// BLAZOR
+// ==========================================
+
+// Подключаем Blazor
+// с интерактивными C# компонентами.
+builder.Services
+    .AddRazorComponents()
     .AddInteractiveServerComponents();
 
+
+// ==========================================
+// APP STATE
+// ==========================================
 
 // Общее состояние языка и темы.
 builder.Services.AddScoped<AppState>();
 
 
+// ==========================================
+// LOGIN TICKETS
+// ==========================================
+
 // Хранилище одноразовых Login Ticket.
 builder.Services.AddSingleton<LoginTicketStore>();
 
 
-// Подключаем Cookie Authentication.
+// ==========================================
+// DOWNLOAD TICKETS
+// ==========================================
+
+// Хранилище одноразовых Download Ticket.
+//
+// После успешной расшифровки документа
+// Inbox временно сохраняет файл здесь,
+// а браузер получает его через /download.
+builder.Services.AddSingleton<DownloadTicketStore>();
+
+
+// ==========================================
+// COOKIE AUTHENTICATION
+// ==========================================
+
 builder.Services
     .AddAuthentication(
-        CookieAuthenticationDefaults.AuthenticationScheme
+        CookieAuthenticationDefaults
+            .AuthenticationScheme
     )
     .AddCookie(options =>
     {
-        // Имя нашей cookie в браузере.
+        // Имя нашей Cookie.
         options.Cookie.Name =
             "SecureDocumentsAuth";
 
-        // Cookie нельзя читать через JavaScript.
-        options.Cookie.HttpOnly = true;
 
-        // Срок Remember Me.
+        // JavaScript не может
+        // читать authentication cookie.
+        options.Cookie.HttpOnly =
+            true;
+
+
+        // Максимальный срок Remember Me.
         options.ExpireTimeSpan =
             TimeSpan.FromDays(30);
 
-        // При активном использовании
-        // срок действия может продлеваться.
-        options.SlidingExpiration = true;
+
+        // При использовании сайта
+        // срок Cookie может продлеваться.
+        options.SlidingExpiration =
+            true;
     });
 
 
-// Разрешаем приложению работать с авторизацией.
+// ==========================================
+// AUTHORIZATION
+// ==========================================
+
 builder.Services.AddAuthorization();
-builder.Services.AddCascadingAuthenticationState();
+
+builder.Services
+    .AddCascadingAuthenticationState();
 
 
-var app = builder.Build();
+// ==========================================
+// BUILD APP
+// ==========================================
 
+var app =
+    builder.Build();
+
+
+// ==========================================
+// PRODUCTION ERROR HANDLING
+// ==========================================
 
 if (!app.Environment.IsDevelopment())
 {
@@ -62,22 +119,84 @@ if (!app.Environment.IsDevelopment())
         createScopeForErrors: true
     );
 
+
     app.UseHsts();
 }
 
 
+// ==========================================
+// HTTPS
+// ==========================================
+
 app.UseHttpsRedirection();
 
 
-// Включаем Cookie Authentication.
+// ==========================================
+// AUTHENTICATION
+// ==========================================
+
+// Читаем Cookie пользователя.
 app.UseAuthentication();
 
 
-// Включаем Authorization.
+// Проверяем права доступа.
 app.UseAuthorization();
 
 
+// ==========================================
+// DOWNLOAD DECRYPTED DOCUMENT
+// ==========================================
+
+app.MapGet(
+    "/download",
+    (
+        string ticket,
+        DownloadTicketStore downloadTicketStore
+    ) =>
+    {
+        // Ищем одноразовый Download Ticket.
+        //
+        // Если он существует,
+        // TryTakeTicket сразу его удалит.
+        //
+        // Поэтому один Ticket
+        // нельзя использовать второй раз.
+        if (!downloadTicketStore.TryTakeTicket(
+                ticket,
+                out DownloadTicketData download
+            ))
+        {
+            return Results.NotFound(
+                "Download link is invalid or expired."
+            );
+        }
+
+
+        // Возвращаем браузеру
+        // уже расшифрованные bytes файла.
+        //
+        // Браузер скачает файл
+        // под его оригинальным именем.
+        return Results.File(
+            download.FileBytes,
+            download.ContentType,
+            download.FileName
+        );
+    }
+)
+.RequireAuthorization();
+
+
+// ==========================================
+// ANTIFORGERY
+// ==========================================
+
 app.UseAntiforgery();
+
+
+// ==========================================
+// STATIC FILES
+// ==========================================
 
 app.MapStaticAssets();
 
@@ -94,40 +213,53 @@ app.MapGet(
         LoginTicketStore ticketStore
     ) =>
     {
-       if (!ticketStore.TryUseTicket(
-            ticket,
-            out LoginTicket loginTicket
-        ))
-    {
-        return Results.Redirect("/dashboard");
-    }
+        // Получаем одноразовый Login Ticket.
+        if (!ticketStore.TryUseTicket(
+                ticket,
+                out LoginTicket loginTicket
+            ))
+        {
+            return Results.Redirect(
+                "/dashboard"
+            );
+        }
 
 
-        // Записываем Username внутрь
-        // защищённой authentication cookie.
+        // ======================================
+        // COOKIE CLAIMS
+        // ======================================
+
         var claims =
-    new List<Claim>
-    {
-        new Claim(
-            ClaimTypes.Name,
-            loginTicket.Username
-        ),
+            new List<Claim>
+            {
+                // Username.
+                new Claim(
+                    ClaimTypes.Name,
+                    loginTicket.Username
+                ),
 
-        new Claim(
-            "language",
-            loginTicket.Language
-        ),
 
-        new Claim(
-            "darkTheme",
-            loginTicket.DarkTheme.ToString()
-        ),
+                // Language.
+                new Claim(
+                    "language",
+                    loginTicket.Language
+                ),
 
-        new Claim(
-            "sessionToken",
-            loginTicket.SessionToken
-        )
-    };
+
+                // Theme.
+                new Claim(
+                    "darkTheme",
+                    loginTicket.DarkTheme
+                        .ToString()
+                ),
+
+
+                // Наш TCP Session Token.
+                new Claim(
+                    "sessionToken",
+                    loginTicket.SessionToken
+                )
+            };
 
 
         var identity =
@@ -139,14 +271,21 @@ app.MapGet(
 
 
         var principal =
-            new ClaimsPrincipal(identity);
+            new ClaimsPrincipal(
+                identity
+            );
 
 
-        // Создаём cookie.
+        // ======================================
+        // CREATE COOKIE
+        // ======================================
+
         await httpContext.SignInAsync(
             CookieAuthenticationDefaults
                 .AuthenticationScheme,
+
             principal,
+
             new AuthenticationProperties
             {
                 IsPersistent =
@@ -155,26 +294,50 @@ app.MapGet(
         );
 
 
-        // После создания cookie
-        // возвращаем пользователя на Login page.
-        return Results.Redirect("/");
+        // После создания Cookie
+        // возвращаем пользователя
+        // на главную страницу.
+        return Results.Redirect(
+            "/"
+        );
     }
 );
 
+
+// ==========================================
+// BLAZOR ROUTES
+// ==========================================
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
 
+// ==========================================
+// LOGOUT
+// ==========================================
+
 app.MapGet(
     "/auth/logout",
-    async (HttpContext context) =>
+    async (
+        HttpContext context
+    ) =>
     {
+        // Удаляем Authentication Cookie.
         await context.SignOutAsync(
-            CookieAuthenticationDefaults.AuthenticationScheme
+            CookieAuthenticationDefaults
+                .AuthenticationScheme
         );
 
-        return Results.Redirect("/login");
+
+        return Results.Redirect(
+            "/login"
+        );
     }
 );
+
+
+// ==========================================
+// START CLIENT APP
+// ==========================================
+
 app.Run();

@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Npgsql;
 using Server.Auth;
+using Server.Security;
 
 namespace Server.Api;
 
@@ -13,6 +16,9 @@ public class ApiHandler
     // Хранилище активных Session Token.
     private readonly SessionStore sessionStore =
         new SessionStore();
+
+    private readonly ServerKeyProtector keyProtector =
+        new ServerKeyProtector();
 
 
     // ==========================================
@@ -68,6 +74,31 @@ public class ApiHandler
         if (action == "forgot_password_reset")
         {
             return await ForgotPasswordResetAsync(data);
+        }
+
+        if (action == "get_users")
+        {
+            return await GetUsersAsync(data);
+        }
+
+        if (action == "get_inbox")
+        {
+            return await GetInboxAsync(data);
+        }
+
+        if (action == "get_sent")
+        {
+            return await GetSentAsync(data);
+        }
+
+        if (action == "get_history")
+        {
+            return await GetHistoryAsync(data);
+        }
+
+        if (action == "mark_verified")
+        {
+            return await MarkVerifiedAsync(data);
         }
 
 
@@ -784,6 +815,1599 @@ public class ApiHandler
 
 
     // ==========================================
+    // GET USERS
+    // ==========================================
+
+    private async Task<string> GetUsersAsync(
+        JsonElement data
+    )
+    {
+        string sessionToken =
+            GetStringProperty(
+                data,
+                "sessionToken"
+            );
+
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession currentSession
+            ))
+        {
+            return """
+            {
+                "success": false,
+                "status": 401,
+                "message": "Invalid or expired session"
+            }
+            """;
+        }
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+        string sql = @"
+            SELECT id, username
+            FROM users
+            WHERE id <> @currentUserId
+            ORDER BY username;
+        ";
+
+        await using var command =
+            new NpgsqlCommand(
+                sql,
+                connection
+            );
+
+        command.Parameters.AddWithValue(
+            "currentUserId",
+            currentSession.UserId
+        );
+
+        await using var reader =
+            await command.ExecuteReaderAsync();
+
+        var users =
+            new List<object>();
+
+        while (await reader.ReadAsync())
+        {
+            users.Add(
+                new
+                {
+                    id = reader.GetInt32(0),
+                    username = reader.GetString(1)
+                }
+            );
+        }
+
+        return JsonSerializer.Serialize(
+            new
+            {
+                success = true,
+                status = 200,
+                message = "Users loaded successfully",
+                users = users
+            }
+        );
+    }
+
+
+    // ==========================================
+    // CREATE DOCUMENT TRANSFER
+    // ==========================================
+
+    public async Task<string> CreateDocumentTransferAsync(
+        string sessionToken,
+        int receiverId,
+        string originalFileName,
+        string storedFileName,
+        long fileSize,
+        string documentHash,
+        string aesKey,
+        string aesNonce,
+        string aesTag
+    )
+    {
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession senderSession
+            ))
+        {
+            return """
+            {
+                "success": false,
+                "status": 401,
+                "message": "Invalid or expired session"
+            }
+            """;
+        }
+
+
+        originalFileName =
+            originalFileName.Trim();
+
+        storedFileName =
+            storedFileName.Trim();
+
+        documentHash =
+            documentHash.Trim();
+
+        aesKey =
+            aesKey.Trim();
+
+        aesNonce =
+            aesNonce.Trim();
+
+        aesTag =
+            aesTag.Trim();
+
+
+        if (receiverId <= 0 ||
+            string.IsNullOrWhiteSpace(originalFileName) ||
+            string.IsNullOrWhiteSpace(storedFileName) ||
+            fileSize <= 0 ||
+            string.IsNullOrWhiteSpace(documentHash) ||
+            string.IsNullOrWhiteSpace(aesKey) ||
+            string.IsNullOrWhiteSpace(aesNonce) ||
+            string.IsNullOrWhiteSpace(aesTag))
+        {
+            return """
+            {
+                "success": false,
+                "status": 400,
+                "message": "Document transfer data is incomplete"
+            }
+            """;
+        }
+
+
+        if (receiverId ==
+            senderSession.UserId)
+        {
+            return """
+            {
+                "success": false,
+                "status": 400,
+                "message": "You cannot send a document to yourself"
+            }
+            """;
+        }
+
+
+        if (!IsSha256Hex(
+                documentHash
+            ))
+        {
+            return """
+            {
+                "success": false,
+                "status": 400,
+                "message": "Invalid document hash"
+            }
+            """;
+        }
+
+
+        string protectedAesKey;
+
+        try
+        {
+            protectedAesKey =
+                keyProtector.ProtectKey(
+                    aesKey
+                );
+        }
+        catch
+        {
+            return """
+            {
+                "success": false,
+                "status": 400,
+                "message": "Invalid AES key"
+            }
+            """;
+        }
+
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+
+        // Проверяем получателя ДО transaction.
+        string receiverSql = @"
+            SELECT EXISTS (
+                SELECT 1
+                FROM users
+                WHERE id = @receiverId
+            );
+        ";
+
+
+        await using (
+            var receiverCommand =
+                new NpgsqlCommand(
+                    receiverSql,
+                    connection
+                )
+        )
+        {
+            receiverCommand.Parameters.AddWithValue(
+                "receiverId",
+                receiverId
+            );
+
+
+            object? receiverResult =
+                await receiverCommand
+                    .ExecuteScalarAsync();
+
+
+            bool receiverExists =
+                receiverResult is bool exists &&
+                exists;
+
+
+            if (!receiverExists)
+            {
+                return """
+                {
+                    "success": false,
+                    "status": 404,
+                    "message": "Receiver not found"
+                }
+                """;
+            }
+        }
+
+
+        await using var transaction =
+            await connection
+                .BeginTransactionAsync();
+
+
+        try
+        {
+            string insertSql = @"
+                INSERT INTO document_transfers
+                (
+                    sender_id,
+                    receiver_id,
+                    original_file_name,
+                    stored_file_name,
+                    file_size,
+                    document_hash,
+                    encrypted_aes_key,
+                    aes_nonce,
+                    aes_tag,
+                    status
+                )
+                VALUES
+                (
+                    @senderId,
+                    @receiverId,
+                    @originalFileName,
+                    @storedFileName,
+                    @fileSize,
+                    @documentHash,
+                    @encryptedAesKey,
+                    @aesNonce,
+                    @aesTag,
+                    'Sent'
+                )
+                RETURNING id;
+            ";
+
+
+            await using var insertCommand =
+                new NpgsqlCommand(
+                    insertSql,
+                    connection,
+                    transaction
+                );
+
+
+            insertCommand.Parameters.AddWithValue(
+                "senderId",
+                senderSession.UserId
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "receiverId",
+                receiverId
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "originalFileName",
+                originalFileName
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "storedFileName",
+                storedFileName
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "fileSize",
+                fileSize
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "documentHash",
+                documentHash
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "encryptedAesKey",
+                protectedAesKey
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "aesNonce",
+                aesNonce
+            );
+
+            insertCommand.Parameters.AddWithValue(
+                "aesTag",
+                aesTag
+            );
+
+
+            object? insertedId =
+                await insertCommand
+                    .ExecuteScalarAsync();
+
+
+            if (insertedId == null)
+            {
+                await transaction
+                    .RollbackAsync();
+
+                return """
+                {
+                    "success": false,
+                    "status": 500,
+                    "message": "Document transfer could not be saved"
+                }
+                """;
+            }
+
+
+            int transferId =
+                Convert.ToInt32(
+                    insertedId
+                );
+
+
+            // Первый Blockchain event:
+            // документ был отправлен.
+            await AddBlockchainBlockAsync(
+                connection,
+                transaction,
+                transferId,
+                documentHash,
+                "SENT"
+            );
+
+
+            await transaction
+                .CommitAsync();
+
+
+            return JsonSerializer.Serialize(
+                new
+                {
+                    success = true,
+                    status = 200,
+                    message = "Document transfer saved successfully",
+                    transferId = transferId
+                }
+            );
+        }
+
+        catch
+        {
+            try
+            {
+                await transaction
+                    .RollbackAsync();
+            }
+            catch
+            {
+            }
+
+
+            return """
+            {
+                "success": false,
+                "status": 500,
+                "message": "Document transfer could not be saved"
+            }
+            """;
+        }
+    }
+
+
+    // ==========================================
+    // INBOX
+    // ==========================================
+
+    private async Task<string> GetInboxAsync(
+        JsonElement data
+    )
+    {
+        string sessionToken =
+            GetStringProperty(
+                data,
+                "sessionToken"
+            );
+
+
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession currentSession
+            ))
+        {
+            return """
+            {
+                "success": false,
+                "status": 401,
+                "message": "Invalid or expired session"
+            }
+            """;
+        }
+
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+
+        string sql = @"
+            SELECT
+                dt.id,
+                sender.username,
+                dt.original_file_name,
+                dt.file_size,
+                dt.status,
+                dt.created_at
+            FROM document_transfers dt
+            INNER JOIN users sender
+                ON sender.id = dt.sender_id
+            WHERE dt.receiver_id = @receiverId
+            ORDER BY dt.created_at DESC, dt.id DESC;
+        ";
+
+
+        await using var command =
+            new NpgsqlCommand(
+                sql,
+                connection
+            );
+
+
+        command.Parameters.AddWithValue(
+            "receiverId",
+            currentSession.UserId
+        );
+
+
+        var documents =
+            new List<object>();
+
+
+        await using (
+            var reader =
+                await command
+                    .ExecuteReaderAsync()
+        )
+        {
+            while (await reader.ReadAsync())
+            {
+                documents.Add(
+                    new
+                    {
+                        id =
+                            reader.GetInt32(0),
+
+                        senderUsername =
+                            reader.GetString(1),
+
+                        originalFileName =
+                            reader.GetString(2),
+
+                        fileSize =
+                            reader.GetInt64(3),
+
+                        status =
+                            reader.GetString(4),
+
+                        createdAt =
+                            reader.GetDateTime(5)
+                                .ToString(
+                                    "yyyy-MM-dd HH:mm",
+                                    CultureInfo.InvariantCulture
+                                )
+                    }
+                );
+            }
+        }
+
+
+        return JsonSerializer.Serialize(
+            new
+            {
+                success = true,
+                status = 200,
+                message = "Inbox loaded successfully",
+                documents = documents
+            }
+        );
+    }
+
+
+    // ==========================================
+    // SENT DOCUMENTS
+    // ==========================================
+
+    private async Task<string> GetSentAsync(
+        JsonElement data
+    )
+    {
+        string sessionToken =
+            GetStringProperty(
+                data,
+                "sessionToken"
+            );
+
+
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession currentSession
+            ))
+        {
+            return """
+            {
+                "success": false,
+                "status": 401,
+                "message": "Invalid or expired session"
+            }
+            """;
+        }
+
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+
+        string sql = @"
+            SELECT
+                dt.id,
+                receiver.username,
+                dt.original_file_name,
+                dt.file_size,
+                dt.status,
+                dt.created_at
+            FROM document_transfers dt
+            INNER JOIN users receiver
+                ON receiver.id = dt.receiver_id
+            WHERE dt.sender_id = @senderId
+            ORDER BY dt.created_at DESC, dt.id DESC;
+        ";
+
+
+        await using var command =
+            new NpgsqlCommand(
+                sql,
+                connection
+            );
+
+
+        command.Parameters.AddWithValue(
+            "senderId",
+            currentSession.UserId
+        );
+
+
+        var documents =
+            new List<object>();
+
+
+        await using (
+            var reader =
+                await command
+                    .ExecuteReaderAsync()
+        )
+        {
+            while (await reader.ReadAsync())
+            {
+                documents.Add(
+                    new
+                    {
+                        id =
+                            reader.GetInt32(0),
+
+                        receiverUsername =
+                            reader.GetString(1),
+
+                        originalFileName =
+                            reader.GetString(2),
+
+                        fileSize =
+                            reader.GetInt64(3),
+
+                        status =
+                            reader.GetString(4),
+
+                        createdAt =
+                            reader.GetDateTime(5)
+                                .ToString(
+                                    "yyyy-MM-dd HH:mm",
+                                    CultureInfo.InvariantCulture
+                                )
+                    }
+                );
+            }
+        }
+
+
+        return JsonSerializer.Serialize(
+            new
+            {
+                success = true,
+                status = 200,
+                message = "Sent documents loaded successfully",
+                documents = documents
+            }
+        );
+    }
+
+
+    // ==========================================
+    // DOWNLOAD DOCUMENT INFO
+    // ==========================================
+
+    public async Task<DocumentDownloadResult>
+        GetDocumentDownloadAsync(
+            string sessionToken,
+            int transferId
+        )
+    {
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession currentSession
+            ))
+        {
+            return new DocumentDownloadResult
+            {
+                Success = false,
+                Status = 401,
+                Message = "Invalid or expired session"
+            };
+        }
+
+
+        if (transferId <= 0)
+        {
+            return new DocumentDownloadResult
+            {
+                Success = false,
+                Status = 400,
+                Message = "Invalid transfer id"
+            };
+        }
+
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+
+        string sql = @"
+            SELECT
+                original_file_name,
+                stored_file_name,
+                file_size,
+                document_hash,
+                encrypted_aes_key,
+                aes_nonce,
+                aes_tag
+            FROM document_transfers
+            WHERE id = @transferId
+              AND receiver_id = @receiverId;
+        ";
+
+
+        await using var command =
+            new NpgsqlCommand(
+                sql,
+                connection
+            );
+
+
+        command.Parameters.AddWithValue(
+            "transferId",
+            transferId
+        );
+
+        command.Parameters.AddWithValue(
+            "receiverId",
+            currentSession.UserId
+        );
+
+
+        await using var reader =
+            await command
+                .ExecuteReaderAsync();
+
+
+        if (!await reader.ReadAsync())
+        {
+            return new DocumentDownloadResult
+            {
+                Success = false,
+                Status = 404,
+                Message = "Document not found"
+            };
+        }
+
+
+        string protectedAesKey =
+            reader.GetString(4);
+
+
+        string aesKey;
+
+        try
+        {
+            aesKey =
+                keyProtector.UnprotectKey(
+                    protectedAesKey
+                );
+        }
+        catch
+        {
+            return new DocumentDownloadResult
+            {
+                Success = false,
+                Status = 500,
+                Message = "Document key could not be opened"
+            };
+        }
+
+
+        return new DocumentDownloadResult
+        {
+            Success = true,
+            Status = 200,
+            Message = "Document ready",
+            TransferId = transferId,
+            OriginalFileName =
+                reader.GetString(0),
+            StoredFileName =
+                reader.GetString(1),
+            FileSize =
+                reader.GetInt64(2),
+            DocumentHash =
+                reader.GetString(3),
+            AesKey =
+                aesKey,
+            AesNonce =
+                reader.GetString(5),
+            AesTag =
+                reader.GetString(6)
+        };
+    }
+
+
+    // ==========================================
+    // MARK DOWNLOADED
+    // ==========================================
+
+    public async Task MarkDocumentDownloadedAsync(
+        string sessionToken,
+        int transferId
+    )
+    {
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession currentSession
+            ))
+        {
+            return;
+        }
+
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+
+        string sql = @"
+            UPDATE document_transfers
+            SET status = 'Downloaded'
+            WHERE id = @transferId
+              AND receiver_id = @receiverId
+              AND status = 'Sent';
+        ";
+
+
+        await using var command =
+            new NpgsqlCommand(
+                sql,
+                connection
+            );
+
+
+        command.Parameters.AddWithValue(
+            "transferId",
+            transferId
+        );
+
+        command.Parameters.AddWithValue(
+            "receiverId",
+            currentSession.UserId
+        );
+
+
+        await command
+            .ExecuteNonQueryAsync();
+    }
+
+
+    // ==========================================
+    // MARK VERIFIED
+    // ==========================================
+
+    private async Task<string> MarkVerifiedAsync(
+        JsonElement data
+    )
+    {
+        string sessionToken =
+            GetStringProperty(
+                data,
+                "sessionToken"
+            );
+
+
+        int transferId =
+            GetInt32Property(
+                data,
+                "transferId"
+            );
+
+
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession currentSession
+            ))
+        {
+            return """
+            {
+                "success": false,
+                "status": 401,
+                "message": "Invalid or expired session"
+            }
+            """;
+        }
+
+
+        if (transferId <= 0)
+        {
+            return """
+            {
+                "success": false,
+                "status": 400,
+                "message": "Invalid transfer id"
+            }
+            """;
+        }
+
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+
+        string selectSql = @"
+            SELECT status, document_hash
+            FROM document_transfers
+            WHERE id = @transferId
+              AND receiver_id = @receiverId;
+        ";
+
+
+        string currentStatus;
+        string documentHash;
+
+
+        await using (
+            var selectCommand =
+                new NpgsqlCommand(
+                    selectSql,
+                    connection
+                )
+        )
+        {
+            selectCommand.Parameters.AddWithValue(
+                "transferId",
+                transferId
+            );
+
+            selectCommand.Parameters.AddWithValue(
+                "receiverId",
+                currentSession.UserId
+            );
+
+
+            await using var reader =
+                await selectCommand
+                    .ExecuteReaderAsync();
+
+
+            if (!await reader.ReadAsync())
+            {
+                return """
+                {
+                    "success": false,
+                    "status": 404,
+                    "message": "Document not found"
+                }
+                """;
+            }
+
+
+            currentStatus =
+                reader.GetString(0);
+
+            documentHash =
+                reader.GetString(1);
+        }
+
+
+        if (string.Equals(
+                currentStatus,
+                "Verified",
+                StringComparison.OrdinalIgnoreCase
+            ))
+        {
+            return """
+            {
+                "success": true,
+                "status": 200,
+                "message": "Document already verified"
+            }
+            """;
+        }
+
+
+        await using var transaction =
+            await connection
+                .BeginTransactionAsync();
+
+
+        try
+        {
+            string updateSql = @"
+                UPDATE document_transfers
+                SET status = 'Verified'
+                WHERE id = @transferId
+                  AND receiver_id = @receiverId;
+            ";
+
+
+            await using var updateCommand =
+                new NpgsqlCommand(
+                    updateSql,
+                    connection,
+                    transaction
+                );
+
+
+            updateCommand.Parameters.AddWithValue(
+                "transferId",
+                transferId
+            );
+
+            updateCommand.Parameters.AddWithValue(
+                "receiverId",
+                currentSession.UserId
+            );
+
+
+            await updateCommand
+                .ExecuteNonQueryAsync();
+
+
+            await AddBlockchainBlockAsync(
+                connection,
+                transaction,
+                transferId,
+                documentHash,
+                "VERIFIED"
+            );
+
+
+            await transaction
+                .CommitAsync();
+
+
+            return """
+            {
+                "success": true,
+                "status": 200,
+                "message": "Document verified"
+            }
+            """;
+        }
+
+        catch
+        {
+            try
+            {
+                await transaction
+                    .RollbackAsync();
+            }
+            catch
+            {
+            }
+
+
+            return """
+            {
+                "success": false,
+                "status": 500,
+                "message": "Verification could not be saved"
+            }
+            """;
+        }
+    }
+
+
+    // ==========================================
+    // BLOCKCHAIN HISTORY
+    // ==========================================
+
+    private async Task<string> GetHistoryAsync(
+        JsonElement data
+    )
+    {
+        string sessionToken =
+            GetStringProperty(
+                data,
+                "sessionToken"
+            );
+
+
+        if (!sessionStore.TryGetSession(
+                sessionToken,
+                out UserSession currentSession
+            ))
+        {
+            return """
+            {
+                "success": false,
+                "status": 401,
+                "message": "Invalid or expired session"
+            }
+            """;
+        }
+
+
+        await using var connection =
+            new NpgsqlConnection(
+                connectionString
+            );
+
+        await connection.OpenAsync();
+
+
+        string sql = @"
+            SELECT
+                bb.id,
+                bb.transfer_id,
+                dt.original_file_name,
+                bb.action,
+                bb.created_at,
+                bb.previous_hash,
+                bb.block_hash
+            FROM blockchain_blocks bb
+            INNER JOIN document_transfers dt
+                ON dt.id = bb.transfer_id
+            WHERE
+                dt.sender_id = @currentUserId
+                OR
+                dt.receiver_id = @currentUserId
+            ORDER BY bb.id ASC;
+        ";
+
+
+        var blocks =
+            new List<object>();
+
+
+        await using (
+            var command =
+                new NpgsqlCommand(
+                    sql,
+                    connection
+                )
+        )
+        {
+            command.Parameters.AddWithValue(
+                "currentUserId",
+                currentSession.UserId
+            );
+
+
+            await using var reader =
+                await command
+                    .ExecuteReaderAsync();
+
+
+            while (await reader.ReadAsync())
+            {
+                blocks.Add(
+                    new
+                    {
+                        id =
+                            reader.GetInt32(0),
+
+                        transferId =
+                            reader.GetInt32(1),
+
+                        originalFileName =
+                            reader.GetString(2),
+
+                        action =
+                            reader.GetString(3),
+
+                        createdAt =
+                            reader.GetDateTime(4)
+                                .ToString(
+                                    "yyyy-MM-dd HH:mm:ss",
+                                    CultureInfo.InvariantCulture
+                                ),
+
+                        previousHash =
+                            reader.IsDBNull(5)
+                                ? ""
+                                : reader.GetString(5),
+
+                        blockHash =
+                            reader.GetString(6)
+                    }
+                );
+            }
+        }
+
+
+        bool chainValid =
+            await ValidateBlockchainAsync(
+                connection
+            );
+
+
+        return JsonSerializer.Serialize(
+            new
+            {
+                success = true,
+                status = 200,
+                message = "Blockchain history loaded",
+                chainValid = chainValid,
+                blocks = blocks
+            }
+        );
+    }
+
+
+
+
+    // ==========================================
+    // BLOCKCHAIN CORE
+    // ==========================================
+
+    private static async Task AddBlockchainBlockAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int transferId,
+        string documentHash,
+        string action
+    )
+    {
+        // Server сейчас обрабатывает клиентов
+        // последовательно, но lock делает цепочку
+        // корректной даже если позже добавим
+        // параллельность.
+        await using (
+            var lockCommand =
+                new NpgsqlCommand(
+                    "LOCK TABLE blockchain_blocks IN EXCLUSIVE MODE;",
+                    connection,
+                    transaction
+                )
+        )
+        {
+            await lockCommand
+                .ExecuteNonQueryAsync();
+        }
+
+
+        string previousHash =
+            new string(
+                '0',
+                64
+            );
+
+
+        const string lastBlockSql = @"
+            SELECT block_hash
+            FROM blockchain_blocks
+            ORDER BY id DESC
+            LIMIT 1;
+        ";
+
+
+        await using (
+            var previousCommand =
+                new NpgsqlCommand(
+                    lastBlockSql,
+                    connection,
+                    transaction
+                )
+        )
+        {
+            object? previousResult =
+                await previousCommand
+                    .ExecuteScalarAsync();
+
+
+            if (previousResult is string savedHash &&
+                !string.IsNullOrWhiteSpace(
+                    savedHash
+                ))
+            {
+                previousHash =
+                    savedHash;
+            }
+        }
+
+
+        // TIMESTAMP в PostgreSQL у нас без timezone.
+        // Округляем до миллисекунд, чтобы одно и то же
+        // время одинаково участвовало в Hash при проверке.
+        long ticks =
+            DateTime.UtcNow.Ticks;
+
+        ticks -=
+            ticks %
+            TimeSpan.TicksPerMillisecond;
+
+
+        DateTime createdAt =
+            new DateTime(
+                ticks,
+                DateTimeKind.Unspecified
+            );
+
+
+        string blockHash =
+            CalculateBlockHash(
+                transferId,
+                documentHash,
+                action,
+                createdAt,
+                previousHash
+            );
+
+
+        string insertSql = @"
+            INSERT INTO blockchain_blocks
+            (
+                transfer_id,
+                document_hash,
+                action,
+                previous_hash,
+                block_hash,
+                created_at
+            )
+            VALUES
+            (
+                @transferId,
+                @documentHash,
+                @action,
+                @previousHash,
+                @blockHash,
+                @createdAt
+            );
+        ";
+
+
+        await using var insertCommand =
+            new NpgsqlCommand(
+                insertSql,
+                connection,
+                transaction
+            );
+
+
+        insertCommand.Parameters.AddWithValue(
+            "transferId",
+            transferId
+        );
+
+        insertCommand.Parameters.AddWithValue(
+            "documentHash",
+            documentHash
+        );
+
+        insertCommand.Parameters.AddWithValue(
+            "action",
+            action
+        );
+
+        insertCommand.Parameters.AddWithValue(
+            "previousHash",
+            previousHash
+        );
+
+        insertCommand.Parameters.AddWithValue(
+            "blockHash",
+            blockHash
+        );
+
+        insertCommand.Parameters.AddWithValue(
+            "createdAt",
+            createdAt
+        );
+
+
+        await insertCommand
+            .ExecuteNonQueryAsync();
+    }
+
+
+    private static string CalculateBlockHash(
+        int transferId,
+        string documentHash,
+        string action,
+        DateTime createdAt,
+        string previousHash
+    )
+    {
+        string timeText =
+            createdAt.ToString(
+                "yyyy-MM-ddTHH:mm:ss.fff",
+                CultureInfo.InvariantCulture
+            );
+
+
+        string blockData =
+            transferId
+            + "|"
+            + documentHash
+            + "|"
+            + action
+            + "|"
+            + timeText
+            + "|"
+            + previousHash;
+
+
+        byte[] hashBytes =
+            SHA256.HashData(
+                Encoding.UTF8.GetBytes(
+                    blockData
+                )
+            );
+
+
+        return Convert.ToHexString(
+            hashBytes
+        );
+    }
+
+
+    private static async Task<bool>
+        ValidateBlockchainAsync(
+            NpgsqlConnection connection
+        )
+    {
+        string expectedPreviousHash =
+            new string(
+                '0',
+                64
+            );
+
+
+        const string sql = @"
+            SELECT
+                transfer_id,
+                document_hash,
+                action,
+                created_at,
+                previous_hash,
+                block_hash
+            FROM blockchain_blocks
+            ORDER BY id ASC;
+        ";
+
+
+        await using var command =
+            new NpgsqlCommand(
+                sql,
+                connection
+            );
+
+
+        await using var reader =
+            await command
+                .ExecuteReaderAsync();
+
+
+        while (await reader.ReadAsync())
+        {
+            int transferId =
+                reader.GetInt32(0);
+
+            string documentHash =
+                reader.GetString(1);
+
+            string action =
+                reader.GetString(2);
+
+            DateTime createdAt =
+                reader.GetDateTime(3);
+
+            string previousHash =
+                reader.IsDBNull(4)
+                    ? ""
+                    : reader.GetString(4);
+
+            string savedBlockHash =
+                reader.GetString(5);
+
+
+            if (!string.Equals(
+                    previousHash,
+                    expectedPreviousHash,
+                    StringComparison.Ordinal
+                ))
+            {
+                return false;
+            }
+
+
+            string calculatedBlockHash =
+                CalculateBlockHash(
+                    transferId,
+                    documentHash,
+                    action,
+                    createdAt,
+                    previousHash
+                );
+
+
+            if (!string.Equals(
+                    savedBlockHash,
+                    calculatedBlockHash,
+                    StringComparison.Ordinal
+                ))
+            {
+                return false;
+            }
+
+
+            expectedPreviousHash =
+                savedBlockHash;
+        }
+
+
+        return true;
+    }
+
+
+    // ==========================================
+    // SMALL HELPERS
+    // ==========================================
+
+    private static string GetStringProperty(
+        JsonElement data,
+        string propertyName
+    )
+    {
+        if (data.TryGetProperty(
+                propertyName,
+                out JsonElement property
+            ))
+        {
+            return property.GetString() ?? "";
+        }
+
+        return "";
+    }
+
+
+    private static int GetInt32Property(
+        JsonElement data,
+        string propertyName
+    )
+    {
+        if (data.TryGetProperty(
+                propertyName,
+                out JsonElement property
+            ) &&
+            property.TryGetInt32(
+                out int value
+            ))
+        {
+            return value;
+        }
+
+
+        return 0;
+    }
+
+
+    private static bool IsSha256Hex(
+        string value
+    )
+    {
+        if (value.Length != 64)
+        {
+            return false;
+        }
+
+        foreach (char character in value)
+        {
+            bool isDigit =
+                character >= '0' &&
+                character <= '9';
+
+            bool isLowerHex =
+                character >= 'a' &&
+                character <= 'f';
+
+            bool isUpperHex =
+                character >= 'A' &&
+                character <= 'F';
+
+            if (!isDigit &&
+                !isLowerHex &&
+                !isUpperHex)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+
+    // ==========================================
     // PASSWORD RESET DATA
     // ==========================================
 
@@ -794,3 +2418,29 @@ public class ApiHandler
         public DateTimeOffset ExpiresAt { get; set; }
     }
 }
+
+public class DocumentDownloadResult
+{
+    public bool Success { get; set; }
+
+    public int Status { get; set; }
+
+    public string Message { get; set; } = "";
+
+    public int TransferId { get; set; }
+
+    public string OriginalFileName { get; set; } = "";
+
+    public string StoredFileName { get; set; } = "";
+
+    public long FileSize { get; set; }
+
+    public string DocumentHash { get; set; } = "";
+
+    public string AesKey { get; set; } = "";
+
+    public string AesNonce { get; set; } = "";
+
+    public string AesTag { get; set; } = "";
+}
+

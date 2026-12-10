@@ -1,3 +1,5 @@
 **/bin/
 **/obj/
 Server/appsettings.json
+# Encrypted document storage
+Server/Storage/Documents/

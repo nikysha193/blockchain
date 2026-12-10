@@ -1,0 +1,470 @@
+@page "/history"
+@rendermode InteractiveServer
+
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Authorization
+@using ClientCSharp.Network
+
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>Blockchain History</PageTitle>
+
+
+<div class="page">
+
+    <div class="shell">
+
+        <button class="back"
+                @onclick="Back">
+            ← Dashboard
+        </button>
+
+
+        <div class="heading">
+
+            <span>
+                BLOCKCHAIN AUDIT TRAIL
+            </span>
+
+            <h1>
+                Blockchain history
+            </h1>
+
+            <p>
+                Every block contains its own hash and
+                the hash of the previous block.
+            </p>
+
+        </div>
+
+
+        @if (!loading)
+        {
+            <div class="chain-state @(chainValid ? "valid" : "invalid")">
+
+                @if (chainValid)
+                {
+                    <span>
+                        ✓ Chain valid
+                    </span>
+                }
+                else
+                {
+                    <span>
+                        ✕ Chain integrity failed
+                    </span>
+                }
+
+            </div>
+        }
+
+
+        @if (!string.IsNullOrWhiteSpace(message))
+        {
+            <div class="box">
+                @message
+            </div>
+        }
+
+
+        @if (loading)
+        {
+            <div class="box">
+                Loading blockchain...
+            </div>
+        }
+        else if (blocks.Count == 0)
+        {
+            <div class="box">
+                No blockchain blocks yet.
+            </div>
+        }
+        else
+        {
+            <div class="chain">
+
+                @foreach (var block in blocks)
+                {
+                    <div class="block">
+
+                        <div class="block-top">
+
+                            <strong>
+                                Block #@block.Id
+                            </strong>
+
+                            <span>
+                                @block.Action
+                            </span>
+
+                        </div>
+
+
+                        <div class="filename">
+                            @block.OriginalFileName
+                            · Transfer #@block.TransferId
+                        </div>
+
+
+                        <div class="time">
+                            @block.CreatedAt
+                        </div>
+
+
+                        <div class="hash-row">
+                            <label>
+                                Previous
+                            </label>
+
+                            <code>
+                                @ShortHash(block.PreviousHash)
+                            </code>
+                        </div>
+
+
+                        <div class="hash-row">
+                            <label>
+                                Block hash
+                            </label>
+
+                            <code>
+                                @ShortHash(block.BlockHash)
+                            </code>
+                        </div>
+
+                    </div>
+                }
+
+            </div>
+        }
+
+    </div>
+
+</div>
+
+
+<style>
+
+    .page {
+        min-height: 100vh;
+        width: 100vw;
+        margin-left: calc(50% - 50vw);
+        padding: 40px 24px 70px;
+        background: #0b131c;
+        color: #f2f4f5;
+        font-family: Inter, "Segoe UI", Arial, sans-serif;
+    }
+
+    .shell {
+        width: min(920px, 100%);
+        margin: 0 auto;
+    }
+
+    .back {
+        border: 0;
+        background: transparent;
+        color: #9db0bf;
+        cursor: pointer;
+        margin-bottom: 34px;
+    }
+
+    .heading span {
+        color: #86a7bf;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1.2px;
+    }
+
+    .heading h1 {
+        margin: 10px 0;
+        font-size: 38px;
+    }
+
+    .heading p {
+        margin: 0 0 24px;
+        color: #9cabb7;
+    }
+
+    .chain-state {
+        display: inline-block;
+        margin-bottom: 22px;
+        padding: 9px 12px;
+        border-radius: 9px;
+        font-size: 11px;
+    }
+
+    .chain-state.valid {
+        background: rgba(65, 138, 91, 0.20);
+        color: #a6d4b7;
+    }
+
+    .chain-state.invalid {
+        background: rgba(159, 70, 70, 0.20);
+        color: #dfa5a5;
+    }
+
+    .box {
+        padding: 18px;
+        border: 1px solid #334958;
+        border-radius: 12px;
+        background: #111d27;
+        color: #aebbc5;
+    }
+
+    .chain {
+        display: grid;
+        gap: 13px;
+    }
+
+    .block {
+        padding: 18px;
+        border: 1px solid #304554;
+        border-radius: 13px;
+        background: #111d27;
+    }
+
+    .block-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        align-items: center;
+    }
+
+    .block-top span {
+        padding: 6px 9px;
+        border-radius: 7px;
+        background: #243b4c;
+        color: #abd0e5;
+        font-size: 10px;
+    }
+
+    .filename {
+        margin-top: 10px;
+        color: #ced6dc;
+        font-size: 13px;
+    }
+
+    .time {
+        margin: 5px 0 14px;
+        color: #7f909d;
+        font-size: 10px;
+    }
+
+    .hash-row {
+        display: grid;
+        grid-template-columns: 80px 1fr;
+        gap: 10px;
+        margin-top: 7px;
+        font-size: 10px;
+    }
+
+    .hash-row label {
+        color: #8295a4;
+    }
+
+    .hash-row code {
+        overflow: hidden;
+        color: #a9b7c1;
+        text-overflow: ellipsis;
+    }
+
+</style>
+
+
+@code
+{
+    private static readonly JsonSerializerOptions JsonOptions =
+        new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+
+    private string sessionToken =
+        "";
+
+
+    private bool loading =
+        true;
+
+
+    private bool chainValid =
+        false;
+
+
+    private string message =
+        "";
+
+
+    private List<BlockItem> blocks =
+        new();
+
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state =
+            await AuthenticationStateProvider
+                .GetAuthenticationStateAsync();
+
+
+        if (state.User.Identity?.IsAuthenticated !=
+            true)
+        {
+            NavigationManager.NavigateTo(
+                "/login",
+                true
+            );
+
+            return;
+        }
+
+
+        sessionToken =
+            state.User.FindFirst(
+                "sessionToken"
+            )?.Value ?? "";
+
+
+        await Load();
+    }
+
+
+    private async Task Load()
+    {
+        try
+        {
+            string request =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        action =
+                            "get_history",
+
+                        sessionToken =
+                            sessionToken
+                    }
+                );
+
+
+            var socket =
+                new ClientSocket();
+
+
+            string json =
+                await socket.SendAsync(
+                    request
+                );
+
+
+            HistoryResponse? response =
+                JsonSerializer.Deserialize<
+                    HistoryResponse
+                >(
+                    json,
+                    JsonOptions
+                );
+
+
+            if (response == null ||
+                !response.Success)
+            {
+                message =
+                    response?.Message
+                    ?? "Could not load blockchain.";
+
+                return;
+            }
+
+
+            chainValid =
+                response.ChainValid;
+
+
+            blocks =
+                response.Blocks
+                ?? new();
+        }
+
+        catch
+        {
+            message =
+                "Could not connect to Server.";
+        }
+
+        finally
+        {
+            loading =
+                false;
+        }
+    }
+
+
+    private void Back()
+    {
+        NavigationManager.NavigateTo(
+            "/dashboard"
+        );
+    }
+
+
+    private static string ShortHash(
+        string hash
+    )
+    {
+        if (string.IsNullOrWhiteSpace(
+                hash
+            ))
+        {
+            return "-";
+        }
+
+
+        if (hash.Length <= 28)
+        {
+            return hash;
+        }
+
+
+        return
+            hash[..14]
+            + "..."
+            + hash[^10..];
+    }
+
+
+    private class HistoryResponse
+    {
+        public bool Success { get; set; }
+
+        public string Message { get; set; } =
+            "";
+
+        public bool ChainValid { get; set; }
+
+        public List<BlockItem>? Blocks { get; set; }
+    }
+
+
+    private class BlockItem
+    {
+        public int Id { get; set; }
+
+        public int TransferId { get; set; }
+
+        public string OriginalFileName { get; set; } =
+            "";
+
+        public string Action { get; set; } =
+            "";
+
+        public string CreatedAt { get; set; } =
+            "";
+
+        public string PreviousHash { get; set; } =
+            "";
+
+        public string BlockHash { get; set; } =
+            "";
+    }
+}

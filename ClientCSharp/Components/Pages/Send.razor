@@ -1,0 +1,1219 @@
+@page "/send"
+@rendermode InteractiveServer
+
+@using System.Net.Sockets
+@using System.Security.Cryptography
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Authorization
+@using ClientCSharp.Network
+@using ClientCSharp.Security
+
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>Send Document</PageTitle>
+
+
+<div class="send-page">
+
+    <div class="send-shell">
+
+        <button class="back-button"
+                @onclick="BackToDashboard">
+            ← Dashboard
+        </button>
+
+
+        <div class="send-header">
+
+            <span class="send-badge">
+                SECURE DOCUMENT TRANSFER
+            </span>
+
+            <h1>
+                Send a document
+            </h1>
+
+            <p>
+                Choose a recipient and a document.
+                The file will be hashed, encrypted and sent
+                through the project's TCP connection.
+            </p>
+
+        </div>
+
+
+        <div class="send-card">
+
+            <div class="field-group">
+
+                <label>
+                    Recipient
+                </label>
+
+                @if (loadingUsers)
+                {
+                    <div class="loading-box">
+                        Loading users...
+                    </div>
+                }
+                else
+                {
+                    <select @bind="receiverId"
+                            disabled="@sending">
+
+                        <option value="0">
+                            Choose recipient
+                        </option>
+
+                        @foreach (var user in users)
+                        {
+                            <option value="@user.Id">
+                                @user.Username
+                            </option>
+                        }
+
+                    </select>
+                }
+
+            </div>
+
+
+            <div class="field-group">
+
+                <label>
+                    Document
+                </label>
+
+                <label class="file-picker">
+
+                    <InputFile OnChange="OnFileSelected"
+                               disabled="@sending" />
+
+                    <span class="file-picker-icon">
+                        ↑
+                    </span>
+
+                    <span>
+                        Choose document
+                    </span>
+
+                </label>
+
+            </div>
+
+
+            @if (selectedFile != null)
+            {
+                <div class="selected-file">
+
+                    <div class="file-icon">
+                        DOC
+                    </div>
+
+                    <div class="file-info">
+
+                        <strong>
+                            @selectedFile.Name
+                        </strong>
+
+                        <span>
+                            @FormatFileSize(selectedFile.Size)
+                        </span>
+
+                    </div>
+
+                    <div class="ready">
+                        Ready
+                    </div>
+
+                </div>
+            }
+
+
+            @if (!string.IsNullOrWhiteSpace(statusMessage))
+            {
+                <div class="status-message @(sendSucceeded ? "success" : "error")">
+                    @statusMessage
+                </div>
+            }
+
+
+            <button class="send-button"
+                    disabled="@(!CanSend)"
+                    @onclick="SendDocument">
+
+                @if (sending)
+                {
+                    <span>
+                        Encrypting and sending...
+                    </span>
+                }
+                else
+                {
+                    <span>
+                        Send securely
+                    </span>
+
+                    <span>
+                        →
+                    </span>
+                }
+
+            </button>
+
+        </div>
+
+    </div>
+
+</div>
+
+
+<style>
+
+    .send-page {
+        min-height: 100vh;
+        width: 100vw;
+
+        margin-left:
+            calc(50% - 50vw);
+
+        padding:
+            42px 24px;
+
+        background:
+            radial-gradient(
+                circle at 20% 10%,
+                rgba(59, 108, 150, 0.10),
+                transparent 28%
+            ),
+            #0b131c;
+
+        color:
+            #f0eee9;
+
+        font-family:
+            Inter,
+            -apple-system,
+            BlinkMacSystemFont,
+            "Segoe UI",
+            Arial,
+            sans-serif;
+    }
+
+
+    .send-page * {
+        box-sizing:
+            border-box;
+    }
+
+
+    .send-shell {
+        width:
+            min(760px, 100%);
+
+        margin:
+            0 auto;
+    }
+
+
+    .back-button {
+        margin-bottom:
+            36px;
+
+        padding:
+            0;
+
+        border:
+            none;
+
+        background:
+            transparent;
+
+        color:
+            #9fb2c3;
+
+        font-size:
+            14px;
+
+        cursor:
+            pointer;
+    }
+
+
+    .back-button:hover {
+        color:
+            white;
+    }
+
+
+    .send-header {
+        margin-bottom:
+            30px;
+    }
+
+
+    .send-badge {
+        display:
+            inline-block;
+
+        margin-bottom:
+            14px;
+
+        color:
+            #8fb0c9;
+
+        font-size:
+            10px;
+
+        font-weight:
+            700;
+
+        letter-spacing:
+            1.2px;
+    }
+
+
+    .send-header h1 {
+        margin:
+            0 0 12px;
+
+        font-size:
+            42px;
+
+        line-height:
+            1.08;
+
+        letter-spacing:
+            -1.3px;
+    }
+
+
+    .send-header p {
+        max-width:
+            650px;
+
+        margin:
+            0;
+
+        color:
+            #a8b3bd;
+
+        font-size:
+            15px;
+
+        line-height:
+            1.6;
+    }
+
+
+    .send-card {
+        padding:
+            30px;
+
+        border:
+            1px solid
+            #344858;
+
+        border-radius:
+            18px;
+
+        background:
+            linear-gradient(
+                145deg,
+                rgba(23, 35, 46, 0.98),
+                rgba(16, 26, 35, 0.98)
+            );
+
+        box-shadow:
+            0 24px 60px
+            rgba(0,0,0,0.15);
+    }
+
+
+    .field-group {
+        margin-bottom:
+            24px;
+    }
+
+
+    .field-group label {
+        display:
+            block;
+
+        margin-bottom:
+            9px;
+
+        color:
+            #dfe5ea;
+
+        font-size:
+            13px;
+
+        font-weight:
+            650;
+    }
+
+
+    select,
+    .loading-box {
+        width:
+            100%;
+
+        height:
+            48px;
+
+        padding:
+            0 14px;
+
+        border:
+            1px solid
+            #405667;
+
+        border-radius:
+            10px;
+
+        outline:
+            none;
+
+        background:
+            #111d27;
+
+        color:
+            #eef1f3;
+
+        font-size:
+            14px;
+    }
+
+
+    select:focus {
+        border-color:
+            #7395af;
+    }
+
+
+    .loading-box {
+        display:
+            flex;
+
+        align-items:
+            center;
+
+        color:
+            #91a1af;
+    }
+
+
+    .file-picker {
+        width:
+            100%;
+
+        height:
+            92px;
+
+        margin:
+            0 !important;
+
+        display:
+            flex !important;
+
+        align-items:
+            center;
+
+        justify-content:
+            center;
+
+        gap:
+            12px;
+
+        border:
+            1px dashed
+            #4e687c;
+
+        border-radius:
+            12px;
+
+        background:
+            rgba(17, 30, 41, 0.72);
+
+        color:
+            #b8c8d4 !important;
+
+        cursor:
+            pointer;
+    }
+
+
+    .file-picker:hover {
+        border-color:
+            #7699b4;
+
+        background:
+            rgba(23, 39, 52, 0.86);
+    }
+
+
+    .file-picker input {
+        display:
+            none;
+    }
+
+
+    .file-picker-icon {
+        width:
+            34px;
+
+        height:
+            34px;
+
+        display:
+            flex;
+
+        align-items:
+            center;
+
+        justify-content:
+            center;
+
+        border-radius:
+            9px;
+
+        background:
+            #263b4d;
+
+        color:
+            #bed6e7;
+
+        font-size:
+            18px;
+    }
+
+
+    .selected-file {
+        margin:
+            3px 0 25px;
+
+        padding:
+            14px;
+
+        display:
+            flex;
+
+        align-items:
+            center;
+
+        gap:
+            13px;
+
+        border:
+            1px solid
+            #334a5c;
+
+        border-radius:
+            11px;
+
+        background:
+            #111d27;
+    }
+
+
+    .file-icon {
+        width:
+            45px;
+
+        height:
+            45px;
+
+        display:
+            flex;
+
+        align-items:
+            center;
+
+        justify-content:
+            center;
+
+        flex-shrink:
+            0;
+
+        border-radius:
+            10px;
+
+        background:
+            #263b4d;
+
+        color:
+            #b7d0e1;
+
+        font-size:
+            10px;
+
+        font-weight:
+            750;
+    }
+
+
+    .file-info {
+        min-width:
+            0;
+
+        flex:
+            1;
+
+        display:
+            flex;
+
+        flex-direction:
+            column;
+
+        gap:
+            4px;
+    }
+
+
+    .file-info strong {
+        overflow:
+            hidden;
+
+        text-overflow:
+            ellipsis;
+
+        white-space:
+            nowrap;
+
+        font-size:
+            13px;
+    }
+
+
+    .file-info span {
+        color:
+            #899aa8;
+
+        font-size:
+            11px;
+    }
+
+
+    .ready {
+        color:
+            #8fc7a9;
+
+        font-size:
+            11px;
+    }
+
+
+    .status-message {
+        margin-bottom:
+            18px;
+
+        padding:
+            12px 14px;
+
+        border-radius:
+            9px;
+
+        font-size:
+            12px;
+    }
+
+
+    .status-message.success {
+        border:
+            1px solid
+            rgba(91, 163, 123, 0.35);
+
+        background:
+            rgba(46, 94, 68, 0.24);
+
+        color:
+            #b6dbc5;
+    }
+
+
+    .status-message.error {
+        border:
+            1px solid
+            rgba(185, 91, 91, 0.34);
+
+        background:
+            rgba(101, 44, 44, 0.24);
+
+        color:
+            #e0b4b4;
+    }
+
+
+    .send-button {
+        width:
+            100%;
+
+        height:
+            50px;
+
+        display:
+            flex;
+
+        align-items:
+            center;
+
+        justify-content:
+            center;
+
+        gap:
+            12px;
+
+        border:
+            1px solid
+            #82a6c1;
+
+        border-radius:
+            11px;
+
+        background:
+            linear-gradient(
+                135deg,
+                #789db9,
+                #6688a3
+            );
+
+        color:
+            white;
+
+        font-size:
+            14px;
+
+        font-weight:
+            650;
+
+        cursor:
+            pointer;
+    }
+
+
+    .send-button:disabled {
+        opacity:
+            0.45;
+
+        cursor:
+            not-allowed;
+    }
+
+
+    @@media (max-width: 650px) {
+
+        .send-page {
+            padding:
+                28px 16px;
+        }
+
+
+        .send-card {
+            padding:
+                22px;
+        }
+
+
+        .send-header h1 {
+            font-size:
+                34px;
+        }
+
+    }
+
+</style>
+
+
+@code
+{
+    private const long MaxFileSize =
+        25 * 1024 * 1024;
+
+
+    private static readonly JsonSerializerOptions JsonOptions =
+        new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+
+    private string sessionToken =
+        "";
+
+
+    private List<UserItem> users =
+        new();
+
+
+    private int receiverId =
+        0;
+
+
+    private IBrowserFile? selectedFile;
+
+
+    private bool loadingUsers =
+        true;
+
+
+    private bool sending =
+        false;
+
+
+    private bool sendSucceeded =
+        false;
+
+
+    private string statusMessage =
+        "";
+
+
+    private bool CanSend =>
+        !sending &&
+        !loadingUsers &&
+        receiverId > 0 &&
+        selectedFile != null;
+
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authenticationState =
+            await AuthenticationStateProvider
+                .GetAuthenticationStateAsync();
+
+
+        var user =
+            authenticationState.User;
+
+
+        if (user.Identity?.IsAuthenticated !=
+            true)
+        {
+            NavigationManager.NavigateTo(
+                "/login",
+                forceLoad: true
+            );
+
+            return;
+        }
+
+
+        sessionToken =
+            user.FindFirst(
+                "sessionToken"
+            )?.Value ?? "";
+
+
+        if (string.IsNullOrWhiteSpace(
+                sessionToken
+            ))
+        {
+            NavigationManager.NavigateTo(
+                "/auth/logout",
+                forceLoad: true
+            );
+
+            return;
+        }
+
+
+        await LoadUsers();
+    }
+
+
+    private async Task LoadUsers()
+    {
+        loadingUsers =
+            true;
+
+
+        statusMessage =
+            "";
+
+
+        try
+        {
+            string requestJson =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        action =
+                            "get_users",
+
+                        sessionToken =
+                            sessionToken
+                    }
+                );
+
+
+            var clientSocket =
+                new ClientSocket();
+
+
+            string responseJson =
+                await clientSocket.SendAsync(
+                    requestJson
+                );
+
+
+            UsersResponse? response =
+                JsonSerializer.Deserialize<
+                    UsersResponse
+                >(
+                    responseJson,
+                    JsonOptions
+                );
+
+
+            if (response == null ||
+                !response.Success)
+            {
+                statusMessage =
+                    response?.Message
+                    ?? "Could not load users.";
+
+                return;
+            }
+
+
+            users =
+                response.Users
+                ?? new List<UserItem>();
+        }
+
+        catch
+        {
+            statusMessage =
+                "Could not connect to Server.";
+        }
+
+        finally
+        {
+            loadingUsers =
+                false;
+        }
+    }
+
+
+    private void OnFileSelected(
+        InputFileChangeEventArgs eventArgs
+    )
+    {
+        statusMessage =
+            "";
+
+        sendSucceeded =
+            false;
+
+
+        IBrowserFile file =
+            eventArgs.File;
+
+
+        if (file.Size <= 0)
+        {
+            selectedFile =
+                null;
+
+            statusMessage =
+                "The selected file is empty.";
+
+            return;
+        }
+
+
+        if (file.Size >
+            MaxFileSize)
+        {
+            selectedFile =
+                null;
+
+            statusMessage =
+                "Maximum file size is 25 MB.";
+
+            return;
+        }
+
+
+        selectedFile =
+            file;
+    }
+
+
+    private async Task SendDocument()
+    {
+        if (!CanSend ||
+            selectedFile == null)
+        {
+            return;
+        }
+
+
+        sending =
+            true;
+
+        sendSucceeded =
+            false;
+
+        statusMessage =
+            "";
+
+
+        byte[]? originalBytes =
+            null;
+
+
+        byte[]? encryptedBytes =
+            null;
+
+
+        try
+        {
+            await using Stream fileStream =
+                selectedFile.OpenReadStream(
+                    MaxFileSize
+                );
+
+
+            using var memoryStream =
+                new MemoryStream();
+
+
+            await fileStream.CopyToAsync(
+                memoryStream
+            );
+
+
+            originalBytes =
+                memoryStream.ToArray();
+
+
+            EncryptedDocument encryptedDocument =
+                DocumentCrypto.Encrypt(
+                    originalBytes
+                );
+
+
+            encryptedBytes =
+                encryptedDocument
+                    .EncryptedBytes;
+
+
+            CryptographicOperations.ZeroMemory(
+                originalBytes
+            );
+
+
+            originalBytes =
+                null;
+
+
+            string metadataJson =
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        action =
+                            "send_document",
+
+                        sessionToken =
+                            sessionToken,
+
+                        receiverId =
+                            receiverId,
+
+                        originalFileName =
+                            selectedFile.Name,
+
+                        fileSize =
+                            selectedFile.Size,
+
+                        documentHash =
+                            encryptedDocument
+                                .DocumentHash,
+
+                        aesKey =
+                            encryptedDocument
+                                .AesKeyBase64,
+
+                        aesNonce =
+                            encryptedDocument
+                                .NonceBase64,
+
+                        aesTag =
+                            encryptedDocument
+                                .TagBase64
+                    }
+                );
+
+
+            using var encryptedStream =
+                new MemoryStream(
+                    encryptedBytes,
+                    writable: false
+                );
+
+
+            var clientSocket =
+                new ClientSocket();
+
+
+            string responseJson =
+                await clientSocket
+                    .SendDocumentAsync(
+                        metadataJson,
+                        encryptedStream,
+                        encryptedBytes.Length
+                    );
+
+
+            SendResponse? response =
+                JsonSerializer.Deserialize<
+                    SendResponse
+                >(
+                    responseJson,
+                    JsonOptions
+                );
+
+
+            if (response == null ||
+                !response.Success)
+            {
+                statusMessage =
+                    response?.Message
+                    ?? "Document could not be sent.";
+
+                return;
+            }
+
+
+            sendSucceeded =
+                true;
+
+
+            statusMessage =
+                "Document sent securely.";
+
+
+            receiverId =
+                0;
+
+            selectedFile =
+                null;
+        }
+
+        catch (CryptographicException)
+        {
+            statusMessage =
+                "Encryption failed.";
+        }
+
+        catch (IOException)
+        {
+            statusMessage =
+                "The file could not be read or sent.";
+        }
+
+        catch (SocketException)
+        {
+            statusMessage =
+                "Could not connect to Server.";
+        }
+
+        catch
+        {
+            statusMessage =
+                "Document could not be sent.";
+        }
+
+        finally
+        {
+            if (originalBytes != null)
+            {
+                CryptographicOperations.ZeroMemory(
+                    originalBytes
+                );
+            }
+
+
+            if (encryptedBytes != null)
+            {
+                CryptographicOperations.ZeroMemory(
+                    encryptedBytes
+                );
+            }
+
+
+            sending =
+                false;
+        }
+    }
+
+
+    private void BackToDashboard()
+    {
+        NavigationManager.NavigateTo(
+            "/dashboard"
+        );
+    }
+
+
+    private static string FormatFileSize(
+        long bytes
+    )
+    {
+        if (bytes <
+            1024)
+        {
+            return $"{bytes} B";
+        }
+
+
+        if (bytes <
+            1024 * 1024)
+        {
+            return $"{bytes / 1024.0:F1} KB";
+        }
+
+
+        return
+            $"{bytes / (1024.0 * 1024.0):F1} MB";
+    }
+
+
+    private class UserItem
+    {
+        public int Id { get; set; }
+
+        public string Username { get; set; } =
+            "";
+    }
+
+
+    private class UsersResponse
+    {
+        public bool Success { get; set; }
+
+        public int Status { get; set; }
+
+        public string Message { get; set; } =
+            "";
+
+        public List<UserItem>? Users { get; set; }
+    }
+
+
+    private class SendResponse
+    {
+        public bool Success { get; set; }
+
+        public int Status { get; set; }
+
+        public string Message { get; set; } =
+            "";
+
+        public int TransferId { get; set; }
+    }
+}
