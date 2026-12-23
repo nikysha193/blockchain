@@ -2,11 +2,15 @@
 @rendermode InteractiveServer
 
 @using System.Net.Sockets
+@using System.IO.Compression
+@using System.Text
+@using System.Xml.Linq
 @using System.Security.Cryptography
 @using System.Text.Json
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.AspNetCore.Components.Authorization
 @using ClientCSharp.Network
+@using ClientCSharp.AI
 @using ClientCSharp.Security
 
 @inject AuthenticationStateProvider AuthenticationStateProvider
@@ -127,6 +131,107 @@
                     <div class="ready">
                         Ready
                     </div>
+
+                </div>
+            }
+
+
+            @if (selectedFile != null)
+            {
+                <div class="ai-panel">
+
+                    <div class="ai-panel-header">
+
+                        <div>
+                            <span class="ai-label">
+                                LOCAL AI SECURITY ANALYSIS
+                            </span>
+
+                            <strong>
+                                Qwen3 1.7B
+                            </strong>
+                        </div>
+
+                        @if (aiAnalyzing)
+                        {
+                            <span class="ai-state">
+                                Analyzing...
+                            </span>
+                        }
+                        else if (aiResult != null)
+                        {
+                            <span class="sensitivity @SensitivityClass">
+                                @aiResult.Sensitivity
+                            </span>
+                        }
+
+                    </div>
+
+
+                    @if (aiAnalyzing)
+                    {
+                        <p class="ai-muted">
+                            The local AI is checking the document for sensitive information.
+                        </p>
+                    }
+                    else if (aiResult != null)
+                    {
+                        <div class="ai-grid">
+
+                            <div class="ai-item">
+                                <span>
+                                    Document type
+                                </span>
+
+                                <strong>
+                                    @aiResult.DocumentType
+                                </strong>
+                            </div>
+
+
+                            <div class="ai-item">
+                                <span>
+                                    Detected sensitive data
+                                </span>
+
+                                @if (aiResult.DetectedData.Count == 0)
+                                {
+                                    <strong>
+                                        None detected
+                                    </strong>
+                                }
+                                else
+                                {
+                                    <ul>
+                                        @foreach (var item in aiResult.DetectedData)
+                                        {
+                                            <li>
+                                                @item
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </div>
+
+
+                            <div class="ai-item full">
+                                <span>
+                                    Recommendation
+                                </span>
+
+                                <strong>
+                                    @aiResult.Recommendation
+                                </strong>
+                            </div>
+
+                        </div>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(aiMessage))
+                    {
+                        <p class="ai-muted">
+                            @aiMessage
+                        </p>
+                    }
 
                 </div>
             }
@@ -647,6 +752,214 @@
     }
 
 
+    .ai-panel {
+        margin:
+            4px 0 24px;
+
+        padding:
+            18px;
+
+        border:
+            1px solid
+            #365064;
+
+        border-radius:
+            12px;
+
+        background:
+            rgba(13, 25, 35, 0.88);
+    }
+
+
+    .ai-panel-header {
+        display:
+            flex;
+
+        align-items:
+            center;
+
+        justify-content:
+            space-between;
+
+        gap:
+            16px;
+
+        margin-bottom:
+            15px;
+    }
+
+
+    .ai-panel-header > div {
+        display:
+            flex;
+
+        flex-direction:
+            column;
+
+        gap:
+            4px;
+    }
+
+
+    .ai-label {
+        color:
+            #7fa6c2;
+
+        font-size:
+            9px;
+
+        font-weight:
+            750;
+
+        letter-spacing:
+            1px;
+    }
+
+
+    .ai-panel-header strong {
+        font-size:
+            13px;
+    }
+
+
+    .ai-state,
+    .ai-muted {
+        color:
+            #94a8b7;
+
+        font-size:
+            11px;
+    }
+
+
+    .ai-muted {
+        margin:
+            0;
+
+        line-height:
+            1.5;
+    }
+
+
+    .sensitivity {
+        padding:
+            6px 9px;
+
+        border-radius:
+            7px;
+
+        font-size:
+            10px;
+
+        font-weight:
+            750;
+    }
+
+
+    .sensitivity.low {
+        background:
+            rgba(64, 135, 92, 0.20);
+
+        color:
+            #9bd0af;
+    }
+
+
+    .sensitivity.medium {
+        background:
+            rgba(165, 128, 56, 0.20);
+
+        color:
+            #dbc084;
+    }
+
+
+    .sensitivity.high {
+        background:
+            rgba(170, 70, 70, 0.20);
+
+        color:
+            #e1a3a3;
+    }
+
+
+    .ai-grid {
+        display:
+            grid;
+
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+
+        gap:
+            12px;
+    }
+
+
+    .ai-item {
+        padding:
+            12px;
+
+        border:
+            1px solid
+            #2f4555;
+
+        border-radius:
+            9px;
+
+        background:
+            #101c25;
+    }
+
+
+    .ai-item.full {
+        grid-column:
+            1 / -1;
+    }
+
+
+    .ai-item > span {
+        display:
+            block;
+
+        margin-bottom:
+            7px;
+
+        color:
+            #7f93a2;
+
+        font-size:
+            9px;
+
+        text-transform:
+            uppercase;
+
+        letter-spacing:
+            0.7px;
+    }
+
+
+    .ai-item strong,
+    .ai-item li {
+        color:
+            #dce4e9;
+
+        font-size:
+            11px;
+
+        line-height:
+            1.5;
+    }
+
+
+    .ai-item ul {
+        margin:
+            0;
+
+        padding-left:
+            17px;
+    }
+
+
     .send-button {
         width:
             100%;
@@ -722,6 +1035,18 @@
                 34px;
         }
 
+
+        .ai-grid {
+            grid-template-columns:
+                1fr;
+        }
+
+
+        .ai-item.full {
+            grid-column:
+                auto;
+        }
+
     }
 
 </style>
@@ -753,6 +1078,27 @@
 
 
     private IBrowserFile? selectedFile;
+
+
+    private readonly DocumentAiService aiService =
+        new DocumentAiService();
+
+
+    private DocumentAiResult? aiResult;
+
+
+    private bool aiAnalyzing =
+        false;
+
+
+    private string aiMessage =
+        "";
+
+
+    private string SensitivityClass =>
+        aiResult?.Sensitivity
+            .ToLowerInvariant()
+        ?? "low";
 
 
     private bool loadingUsers =
@@ -898,7 +1244,7 @@
     }
 
 
-    private void OnFileSelected(
+    private async Task OnFileSelected(
         InputFileChangeEventArgs eventArgs
     )
     {
@@ -907,6 +1253,12 @@
 
         sendSucceeded =
             false;
+
+        aiResult =
+            null;
+
+        aiMessage =
+            "";
 
 
         IBrowserFile file =
@@ -940,6 +1292,217 @@
 
         selectedFile =
             file;
+
+
+        // AI analysis is optional.
+        //
+        // If Ollama is unavailable or the file type
+        // is not supported yet, normal secure sending
+        // still works.
+        await AnalyzeSelectedFileAsync(
+            file
+        );
+    }
+
+
+    // ==========================================
+    // AI DOCUMENT ANALYSIS
+    // ==========================================
+
+    private async Task AnalyzeSelectedFileAsync(
+        IBrowserFile file
+    )
+    {
+        aiAnalyzing =
+            true;
+
+        aiResult =
+            null;
+
+        aiMessage =
+            "";
+
+
+        try
+        {
+            string? extractedText =
+                await ExtractTextForAiAsync(
+                    file
+                );
+
+
+            if (string.IsNullOrWhiteSpace(
+                    extractedText
+                ))
+            {
+                aiMessage =
+                    "AI analysis currently supports text-based files and .docx. The document can still be sent securely.";
+
+                return;
+            }
+
+
+            aiResult =
+                await aiService.AnalyzeAsync(
+                    extractedText
+                );
+        }
+
+        catch (HttpRequestException)
+        {
+            aiMessage =
+                "Local AI is unavailable. Make sure Ollama is running. Secure sending still works.";
+        }
+
+        catch (TaskCanceledException)
+        {
+            aiMessage =
+                "AI analysis timed out. Secure sending still works.";
+        }
+
+        catch
+        {
+            aiMessage =
+                "AI analysis could not be completed. Secure sending still works.";
+        }
+
+        finally
+        {
+            aiAnalyzing =
+                false;
+        }
+    }
+
+
+    // ==========================================
+    // EXTRACT TEXT FOR AI
+    // ==========================================
+
+    private static async Task<string?>
+        ExtractTextForAiAsync(
+            IBrowserFile file
+        )
+    {
+        string extension =
+            Path.GetExtension(
+                file.Name
+            )
+            .ToLowerInvariant();
+
+
+        // Plain-text formats.
+        string[] textExtensions =
+        {
+            ".txt",
+            ".md",
+            ".csv",
+            ".json",
+            ".xml",
+            ".log",
+            ".rtf"
+        };
+
+
+        if (textExtensions.Contains(
+                extension
+            ))
+        {
+            await using Stream stream =
+                file.OpenReadStream(
+                    MaxFileSize
+                );
+
+
+            using var reader =
+                new StreamReader(
+                    stream,
+                    Encoding.UTF8,
+                    detectEncodingFromByteOrderMarks: true,
+                    leaveOpen: false
+                );
+
+
+            return await reader
+                .ReadToEndAsync();
+        }
+
+
+        // DOCX is a ZIP archive.
+        // Text is stored inside word/document.xml.
+        if (extension == ".docx")
+        {
+            await using Stream stream =
+                file.OpenReadStream(
+                    MaxFileSize
+                );
+
+
+            using var memoryStream =
+                new MemoryStream();
+
+
+            await stream.CopyToAsync(
+                memoryStream
+            );
+
+
+            memoryStream.Position =
+                0;
+
+
+            using var archive =
+                new ZipArchive(
+                    memoryStream,
+                    ZipArchiveMode.Read
+                );
+
+
+            ZipArchiveEntry? documentEntry =
+                archive.GetEntry(
+                    "word/document.xml"
+                );
+
+
+            if (documentEntry == null)
+            {
+                return null;
+            }
+
+
+            await using Stream documentStream =
+                documentEntry.Open();
+
+
+            XDocument xml =
+                await XDocument.LoadAsync(
+                    documentStream,
+                    LoadOptions.None,
+                    CancellationToken.None
+                );
+
+
+            XNamespace wordNamespace =
+                "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+
+            IEnumerable<string> textParts =
+                xml.Descendants(
+                    wordNamespace + "t"
+                )
+                .Select(
+                    element =>
+                        element.Value
+                );
+
+
+            return string.Join(
+                " ",
+                textParts
+            );
+        }
+
+
+        return null;
     }
 
 
@@ -1102,6 +1665,12 @@
 
             selectedFile =
                 null;
+
+            aiResult =
+                null;
+
+            aiMessage =
+                "";
         }
 
         catch (CryptographicException)
