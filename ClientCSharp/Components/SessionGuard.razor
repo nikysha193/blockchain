@@ -1,0 +1,44 @@
+@implements IDisposable
+@using System.Text.Json
+@using ClientCSharp.Network
+@inject Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider Auth
+@inject NavigationManager Navigation
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var token = lifetime.Token;
+        var user = (await Auth.GetAuthenticationStateAsync()).User;
+        string? sessionToken = user.FindFirst("sessionToken")?.Value;
+        if (string.IsNullOrEmpty(sessionToken)) return;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                var message = JsonSerializer.Serialize(new { action = "session", sessionToken });
+                try
+                {
+                    var reply = await new ClientSocket().SendAsync(message, token);
+                    if (JsonSerializer.Deserialize<JsonElement>(reply).GetProperty("success").GetBoolean()) continue;
+                    Navigation.NavigateTo("/login", forceLoad: true);
+                    return;
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"Session refresh failed: {ex.GetType().Name}");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

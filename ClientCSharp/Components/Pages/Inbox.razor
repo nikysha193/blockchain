@@ -13,6 +13,7 @@
 @inject DownloadTicketStore DownloadTicketStore
 @inject NavigationManager NavigationManager
 
+<SessionGuard />
 <PageTitle>Inbox</PageTitle>
 
 
@@ -821,81 +822,5 @@
 
         return
             $"{bytes / (1024.0 * 1024.0):F1} MB";
-    }
-
-
-    private class InboxResponse
-    {
-        public bool Success { get; set; }
-
-        public string Message { get; set; } =
-            "";
-
-        public List<InboxDocument>? Documents { get; set; }
-    }
-
-
-    private class InboxDocument
-    {
-        public int Id { get; set; }
-
-        public string SenderUsername { get; set; } =
-            "";
-
-        public string OriginalFileName { get; set; } =
-            "";
-
-        public long FileSize { get; set; }
-
-        public string Status { get; set; } =
-            "";
-
-        public string CreatedAt { get; set; } =
-            "";
-
-        public bool Working { get; set; }
-
-        public string LocalVerification { get; set; } =
-            "";
-
-        public string DownloadUrl { get; set; } =
-            "";
-    }
-
-
-    private class DownloadResponse
-    {
-        public bool Success { get; set; }
-
-        public string Message { get; set; } =
-            "";
-
-        public int TransferId { get; set; }
-
-        public string OriginalFileName { get; set; } =
-            "";
-
-        public long FileSize { get; set; }
-
-        public string DocumentHash { get; set; } =
-            "";
-
-        public string AesKey { get; set; } =
-            "";
-
-        public string AesNonce { get; set; } =
-            "";
-
-        public string AesTag { get; set; } =
-            "";
-    }
-
-
-    private class BasicResponse
-    {
-        public bool Success { get; set; }
-
-        public string Message { get; set; } =
-            "";
     }
 }

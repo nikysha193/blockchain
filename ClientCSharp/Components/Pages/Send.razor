@@ -16,6 +16,7 @@
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject NavigationManager NavigationManager
 
+<SessionGuard />
 <PageTitle>Send Document</PageTitle>
 
 
@@ -1749,40 +1750,5 @@
 
         return
             $"{bytes / (1024.0 * 1024.0):F1} MB";
-    }
-
-
-    private class UserItem
-    {
-        public int Id { get; set; }
-
-        public string Username { get; set; } =
-            "";
-    }
-
-
-    private class UsersResponse
-    {
-        public bool Success { get; set; }
-
-        public int Status { get; set; }
-
-        public string Message { get; set; } =
-            "";
-
-        public List<UserItem>? Users { get; set; }
-    }
-
-
-    private class SendResponse
-    {
-        public bool Success { get; set; }
-
-        public int Status { get; set; }
-
-        public string Message { get; set; } =
-            "";
-
-        public int TransferId { get; set; }
     }
 }

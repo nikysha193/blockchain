@@ -1,5 +1,12 @@
 # TODO.md — рабочая очередь и тесты
 
+## v1.7.0-beta.6 · 29.12.2026
+
+ApiHandler распределяет команды. UserRepository, AuthService, PasswordResetService, DocumentRepository, DocumentService и BlockchainService разделены. Общие модели ответа вынесены из Razor в ClientCSharp/Network/Responses.cs. SessionGuard обновляет состояние открытых защищённых вкладок. Формула хеша сохранена. Сборки без предупреждений, Tests/Run.ps1 прошёл после переноса моделей.
+
+Следующая миграция должна заменить каскадную связь на независимую историю.
+
+
 ## v1.7.0-beta.5 · 29.12.2026
 
 Проверены границы BCrypt, дубликаты, пять ошибок и восстановление входа через пять минут, повторная выдача кода через минуту, три общие попытки, истечение через десять минут, одноразовость и смена пароля. Доставка проверена через тестовый обработчик. Добавлены режимы локального почтового каталога и SMTP с STARTTLS. Сборки и полный предыдущий набор Tests/Run.ps1 прошли.
@@ -98,11 +105,11 @@ PASS — одноразовый билет, 60 параллельных запр
 
 ## 5. beta.6 — P1 architecture / code quality
 
-- [ ] ARCH-01 extract UserRepository, DocumentRepository from ApiHandler SQL responsibilities, preserve parameterization/transactions.
-- [ ] ARCH-02 BlockchainService / DocumentService, preserve old block digest formula/version and locking. Add PasswordResetService, AuthService, routing-only handler.
-- [ ] ARCH-03 DTOs shared across Razor and socket/server contract where justified; avoid duplicates of SocketResponse / download/user/document/history models; typed serializers, validate input schema; no gratuitous multi-project complexity.
+- [x] ARCH-01 extract UserRepository, DocumentRepository from ApiHandler SQL responsibilities, preserve parameterization/transactions.
+- [x] ARCH-02 BlockchainService / DocumentService, preserve old block digest formula/version and locking. Add PasswordResetService, AuthService, routing-only handler.
+- [x] ARCH-03 DTOs shared across Razor and socket/server contract where justified; avoid duplicates of SocketResponse / download/user/document/history models; typed serializers, validate input schema; no gratuitous multi-project complexity.
 - [ ] ARCH-04 eliminate silent catches (especially download status update, file cleanup), safe structured logs; separate user-facing errors vs debug data; no tokens/key/PII or reset code; resource disposal/cancellation. Validate account behavior with DI lifetimes (singleton stores, scoped AppState).
-- [ ] ARCH-05 unit/integration tests and small refactors with functional regression after each step; teacher must see user understands class responsibilities. Tag beta.6.
+- [x] ARCH-05 unit/integration tests and small refactors with functional regression after each step; teacher must see user understands class responsibilities. Tag beta.6.
 
 ## 6. beta.7 — P0 CRUD DELETE + Blockchain / P1 verification
 

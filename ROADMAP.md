@@ -1,5 +1,12 @@
 # ROADMAP.md — Secure Documents
 
+## v1.7.0-beta.6 · 29.12.2026
+
+ApiHandler распределяет команды. UserRepository, AuthService, PasswordResetService, DocumentRepository, DocumentService и BlockchainService разделены. Общие модели ответа вынесены из Razor в ClientCSharp/Network/Responses.cs. SessionGuard обновляет состояние открытых защищённых вкладок. Формула хеша сохранена. Сборки без предупреждений, Tests/Run.ps1 прошёл после переноса моделей.
+
+Следующая миграция должна заменить каскадную связь на независимую историю.
+
+
 ## v1.7.0-beta.5 · 29.12.2026
 
 Проверены границы BCrypt, дубликаты, пять ошибок и восстановление входа через пять минут, повторная выдача кода через минуту, три общие попытки, истечение через десять минут, одноразовость и смена пароля. Доставка проверена через тестовый обработчик. Добавлены режимы локального почтового каталога и SMTP с STARTTLS. Сборки и полный предыдущий набор Tests/Run.ps1 прошли.
@@ -50,7 +57,7 @@
 | v1.7.0-beta.3 | Secure Transport | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.4 | Session Security | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.5 | Authentication Security | Проверено локально, подробности в начале файла. |
-| v1.7.0-beta.6 | Architecture Refactoring | План |
+| v1.7.0-beta.6 | Architecture Refactoring | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | План |
 | v1.7.0-beta.8 | AI Integration | План |
 | v1.7.0-beta.9 | User Experience (Account/Settings/Email) | План |
@@ -116,9 +123,9 @@
 ## 7. Этап 5 — beta.6: Architecture Refactoring
 
 Разделение ApiHandler God-class (SQL, auth, blockchain, recovery, documents). Делать малыми переносами с regression и сохранением wire contract, не переписывать все файлы одновременно.
-- [ ] UserRepository, DocumentRepository, BlockchainService; AuthService, PasswordResetService, DocumentService по мере необходимости. ApiHandler остаётся dispatch/response composition. Shared DTOs (возможно общий небольшой проект моделей, если оправдан). Общие validation/protocol constants. Dependency injection/constructor ownership.
+- [x] UserRepository, DocumentRepository, BlockchainService; AuthService, PasswordResetService, DocumentService по мере необходимости. ApiHandler остаётся dispatch/response composition. Shared DTOs (возможно общий небольшой проект моделей, если оправдан). Общие validation/protocol constants. Dependency injection/constructor ownership.
 - [ ] Контролируемые DB connections/transactions/resource cleanup, обработка исключений и безопасные логи. Убрать повторяющиеся DTO из Razor, не смешивать UI state с SQL.
-- [ ] Добавить тесты на изолированные сервисы, сохранение совместимости старых данных/crypto/chain. Commit/tag beta.6.
+- [x] Добавить тесты на изолированные сервисы, сохранение совместимости старых данных/crypto/chain. Commit/tag beta.6.
 
 ## 8. Этап 6 — beta.7: Document Management / реальный DELETE / Blockchain
 

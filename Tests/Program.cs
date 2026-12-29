@@ -201,16 +201,16 @@ try
     Check(await idleRead, "30 second idle timeout");
     Check(await trickle, "35 second test deadline despite progress");
     Check(Status(await Send(new { action = "get_inbox", sessionToken = receiver })) == 200, "listener remains live");
-    var commit = server.Handler.CommitUpload;
-    server.Handler.CommitUpload = async tx => { await tx.RollbackAsync(); throw new IOException(); };
+    var commit = server.Handler.Documents.CommitUpload;
+    server.Handler.Documents.CommitUpload = async tx => { await tx.RollbackAsync(); throw new IOException(); };
     using var rollbackBody = new MemoryStream(encrypted.EncryptedBytes);
     Check(Status(await client.SendDocumentAsync(Metadata(sender), rollbackBody, plain.Length)) == 503 &&
         directory.GetFiles().Length == 4, "lost acknowledgement after rollback removes only uncommitted file");
-    server.Handler.CommitUpload = async tx => { await tx.CommitAsync(); throw new IOException(); };
+    server.Handler.Documents.CommitUpload = async tx => { await tx.CommitAsync(); throw new IOException(); };
     int confirmed = await Upload();
     Check(confirmed > 0 && directory.GetFiles().Length == 5 && (long)(await count.ExecuteScalarAsync())! == 5,
         "lost COMMIT acknowledgement resolved against PostgreSQL");
-    server.Handler.CommitUpload = commit;
+    server.Handler.Documents.CommitUpload = commit;
     string? reset = null;
     server.Handler.recovery.Deliver = (_, code) => { reset = code; return Task.CompletedTask; };
     var charlie = await Account("charlie");

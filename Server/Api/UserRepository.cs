@@ -59,4 +59,15 @@ internal sealed class UserRepository(string connectionString)
         update.Parameters.AddWithValue("user", userId);
         return await update.ExecuteScalarAsync() is true;
     }
+
+    public async Task<string> RecipientsAsync(int userId)
+    {
+        await using var db = await OpenAsync();
+        await using var query = new NpgsqlCommand("SELECT id, username FROM users WHERE id<>@id ORDER BY username", db);
+        query.Parameters.AddWithValue("id", userId);
+        await using var reader = await query.ExecuteReaderAsync();
+        var users = new List<object>();
+        while (await reader.ReadAsync()) users.Add(new { id = reader.GetInt32(0), username = reader.GetString(1) });
+        return System.Text.Json.JsonSerializer.Serialize(new { success = true, status = 200, users });
+    }
 }

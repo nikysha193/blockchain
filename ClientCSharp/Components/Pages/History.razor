@@ -8,6 +8,7 @@
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject NavigationManager NavigationManager
 
+<SessionGuard />
 <PageTitle>Blockchain History</PageTitle>
 
 
@@ -430,41 +431,5 @@
             hash[..14]
             + "..."
             + hash[^10..];
-    }
-
-
-    private class HistoryResponse
-    {
-        public bool Success { get; set; }
-
-        public string Message { get; set; } =
-            "";
-
-        public bool ChainValid { get; set; }
-
-        public List<BlockItem>? Blocks { get; set; }
-    }
-
-
-    private class BlockItem
-    {
-        public int Id { get; set; }
-
-        public int TransferId { get; set; }
-
-        public string OriginalFileName { get; set; } =
-            "";
-
-        public string Action { get; set; } =
-            "";
-
-        public string CreatedAt { get; set; } =
-            "";
-
-        public string PreviousHash { get; set; } =
-            "";
-
-        public string BlockHash { get; set; } =
-            "";
     }
 }

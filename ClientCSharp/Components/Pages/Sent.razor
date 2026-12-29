@@ -8,6 +8,7 @@
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject NavigationManager NavigationManager
 
+<SessionGuard />
 <PageTitle>Sent Documents</PageTitle>
 
 
@@ -332,36 +333,5 @@
 
         return
             $"{bytes / (1024.0 * 1024.0):F1} MB";
-    }
-
-
-    private class SentResponse
-    {
-        public bool Success { get; set; }
-
-        public string Message { get; set; } =
-            "";
-
-        public List<SentDocument>? Documents { get; set; }
-    }
-
-
-    private class SentDocument
-    {
-        public int Id { get; set; }
-
-        public string ReceiverUsername { get; set; } =
-            "";
-
-        public string OriginalFileName { get; set; } =
-            "";
-
-        public long FileSize { get; set; }
-
-        public string Status { get; set; } =
-            "";
-
-        public string CreatedAt { get; set; } =
-            "";
     }
 }

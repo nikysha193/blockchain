@@ -778,17 +778,4 @@ if (!string.IsNullOrWhiteSpace(
     // ==========================================
 
     // Описывает JSON-ответ нашего TCP Server.
-    private class SocketResponse
-    {
-        public bool Success { get; set; }
-
-        public int Status { get; set; }
-
-        public string Message { get; set; } = "";
-
-        public string Username { get; set; } = "";
-        public int UserId { get; set; }
-        public DateTimeOffset Expires { get; set; }
-        public string SessionToken { get; set; } = "";
-    }
 }
