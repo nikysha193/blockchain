@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Server/Server.csproj" />
+    <ProjectReference Include="../Server/Server.csproj" Aliases="global,server" />
     <ProjectReference Include="../ClientCSharp/ClientCSharp.csproj" />
   </ItemGroup>
 </Project>

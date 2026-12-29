@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -16,19 +17,21 @@ public class ServerSocket
     private readonly Socket listener = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
     private readonly ApiHandler apiHandler;
     private readonly string documentsDirectory;
+    private readonly X509Certificate2 certificate;
     private readonly TimeSpan deadline;
     internal ApiHandler Handler => apiHandler;
     internal int Port => ((IPEndPoint)listener.LocalEndPoint!).Port;
 
     public ServerSocket(string connectionString)
-        : this(connectionString, GetDocumentsDirectory(), new ServerKeyProtector(), 6000, FrameConnection.Deadline) { }
+        : this(connectionString, GetDocumentsDirectory(), new ServerKeyProtector(), int.Parse(Environment.GetEnvironmentVariable("SD_PORT") ?? "6000"), FrameConnection.Deadline, Transport.LoadServerCertificate()) { }
 
     internal ServerSocket(string connectionString, string directory, ServerKeyProtector protector,
-        int port, TimeSpan deadline)
+        int port, TimeSpan deadline, X509Certificate2 certificate)
     {
         apiHandler = new ApiHandler(connectionString, protector);
         documentsDirectory = directory;
         this.deadline = deadline;
+        this.certificate = certificate;
         Directory.CreateDirectory(directory);
         listener.Bind(new IPEndPoint(IPAddress.Loopback, port));
         listener.Listen(MaxConcurrentClients);
@@ -68,7 +71,8 @@ public class ServerSocket
                         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
                         lifetime.CancelAfter(deadline);
                         using var stream = new NetworkStream(socket);
-                        await HandleAsync(new FrameConnection(stream, lifetime.Token), lifetime.Token);
+                        using var tls = await Transport.ServerAsync(stream, certificate, lifetime.Token);
+                        await HandleAsync(new FrameConnection(tls, lifetime.Token), lifetime.Token);
                     }
                     catch (Exception ex) when (ex is OperationCanceledException or EndOfStreamException or SocketException) { }
                     catch (Exception ex)
@@ -90,6 +94,7 @@ public class ServerSocket
             shutdown.Cancel();
             // Drain active handlers, including file cleanup and pending commits.
             for (int i = 0; i < MaxConcurrentClients; i++) await clientSlots.WaitAsync();
+            certificate.Dispose();
         }
     }
 

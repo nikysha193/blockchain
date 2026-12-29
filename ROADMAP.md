@@ -1,5 +1,12 @@
 # ROADMAP.md — Secure Documents
 
+## v1.7.0-beta.3 · 29.12.2026
+
+Протокол всех команд переведён на SslStream с закреплением SHA-256 самоподписанного сертификата localhost. Скрипт Setup-Tls.ps1 и README.md описывают установку и смену. Порт доступен только локально. Сборки и Tests/Run.ps1 прошли, включая отказ открытого TCP, неверного отпечатка, имени и срока, запись байтов под TLS на синтетическом сообщении, проверку двух браузерных профилей и регрессии beta.2. Браузерный тест использует HTTP на loopback и отдельный тестовый сертификат для TCP. Личное хранилище сертификатов пользователя не настраивалось.
+
+Следующий этап — срок сессий, отзыв, проверка билетов и защита от повторов.
+
+
 ## v1.7.0-beta.2 · 29.12.2026
 
 Сборка обоих проектов и Tests/Run.ps1 прошли. Два отдельных профиля Edge вошли, отправили, проверили и скачали синтетический файл через Blazor, повторная ссылка дала 404. PostgreSQL 17 в отдельном кластере. Проверены конкурирующий сброс, прерывание загрузки, параллельные клиенты и VERIFIED. При имитации потери ответа после настоящих COMMIT и ROLLBACK сервер проверил запись под блокировкой на новом соединении. При недоступности БД файл сохраняется до ручной сверки. Тесты не меняют рабочую БД. Объём очереди расшифрованных файлов ограничен 128 МиБ и 256 билетами. Сведения ниже о незавершённых проверках beta.2 относятся к предыдущему состоянию.
@@ -26,7 +33,7 @@
 | v1.6.0 | Основной цикл: Send/Inbox/Sent/History, AES-GCM, SHA-256, .enc storage, DB, blockchain SENT/VERIFIED, download | 592c004 feat: complete secure document transfer core. Пользователь подтвердил работающее скачивание. Стабильная функциональная точка возврата, НЕ production security. |
 | v1.7.0-beta.1 | Local AI document security analysis (Ollama/Qwen3) | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.2 | Server Concurrency & Stability | Проверено локально, подробности в начале файла. |
-| v1.7.0-beta.3 | Secure Transport | План |
+| v1.7.0-beta.3 | Secure Transport | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.4 | Session Security | План |
 | v1.7.0-beta.5 | Authentication Security | План |
 | v1.7.0-beta.6 | Architecture Refactoring | План |
@@ -69,10 +76,10 @@
 **Зачем:** AES ciphertext сейчас передаётся вместе с ключом, а login/password/sessionToken идут в открытом TCP. На текущем клиенте трафик локален, но сервер baseline слушает Any; внешний доступ оставляем закрытым до TLS. Учитель требует шифровать транспорт.
 
 **Решение:** стандартный SslStream (не придумывать RSA/DH protocol), Socket -> NetworkStream -> SslStream. Сертификат сервера (dev self-signed или доверенный) с private key вне Git, строгая validation (предложено SHA-256 pin / thumbprint доверенного сертификата или доверенная CA+hostname/назначение/срок), управляемая конфигурация. Никакого callback возвращающего true на любой сертификат. Не путать server TLS auth с пользовательским token или обязательным mTLS — mutual cert auth пока не согласована. Согласовать как безопасно provision/rotate pin. TLS для всех 12 команд и обоих binary frames; сохранить big-endian framing и limits. Отдельно защитить Browser->Blazor HTTPS в необходимых окружениях.
-- [ ] Сертификаты и конфигурация, .gitignore/local secret store, TLS handshake/timeout/validation; отказ от plaintext и bad cert.
-- [ ] Адаптировать обе стороны и helpers, error handling, несовместимая версия клиента даёт понятное сообщение (не fallback на открытый TCP).
-- [ ] Проверить login/register, recovery, отправку/скачивание/history, параллельные клиенты, packet capture на тестовых данных; отсутствие открытых паролей/token/AES key в трафике; демонстрация отказа bad/expired cert.
-- [ ] README setup. Commit/tag beta.3.
+- [x] Сертификаты и конфигурация, .gitignore/local secret store, TLS handshake/timeout/validation; отказ от plaintext и bad cert.
+- [x] Адаптировать обе стороны и helpers, error handling, несовместимая версия клиента даёт понятное сообщение (не fallback на открытый TCP).
+- [x] Проверить login/register, recovery, отправку/скачивание/history, параллельные клиенты, packet capture на тестовых данных; отсутствие открытых паролей/token/AES key в трафике; демонстрация отказа bad/expired cert.
+- [x] README setup. Commit/tag beta.3.
 
 **Готово когда:** конфиденциальный authenticated channel с проверкой server identity, нет silent downgrade, старое document encryption продолжает работать. E2EE/private recipient key wrapping — отдельно, только при необходимости/согласовании.
 

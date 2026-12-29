@@ -24,7 +24,8 @@ public class ClientSocket
         }
 
         using var stream = new NetworkStream(socket);
-        var connection = new FrameConnection(stream, deadline.Token);
+        using var tls = await Transport.ClientAsync(stream, Transport.Pin(), deadline.Token);
+        var connection = new FrameConnection(tls, deadline.Token);
         await connection.WriteJsonAsync(json);
         return await receive(connection);
     }

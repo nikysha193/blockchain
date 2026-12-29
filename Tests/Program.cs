@@ -1,3 +1,4 @@
+using System.Net.Security;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
@@ -47,18 +48,20 @@ await schema.ExecuteNonQueryAsync();
 
 var directory = Directory.CreateTempSubdirectory("sd-files-");
 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+var cert = TlsChecks.Certificate();
+Environment.SetEnvironmentVariable("SD_TLS_PIN", cert.GetCertHashString(HashAlgorithmName.SHA256));
 var server = new ServerSocket(settings.ConnectionString, directory.FullName,
-    new ServerKeyProtector(RandomNumberGenerator.GetBytes(32)), 0, TimeSpan.FromSeconds(35));
+    new ServerKeyProtector(RandomNumberGenerator.GetBytes(32)), 0, TimeSpan.FromSeconds(35), cert);
 Task running = server.StartAsync(stop.Token);
 var client = new ClientSocket(server.Port);
 Task<string> Send(object request) => client.SendAsync(JsonSerializer.Serialize(request), stop.Token);
-async Task<TcpClient> Connect()
+async Task<SslStream> Connect()
 {
     var tcp = new TcpClient();
     await tcp.ConnectAsync(IPAddress.Loopback, server.Port, stop.Token);
-    return tcp;
+    return await TlsChecks.Connect(tcp, stop.Token);
 }
-async Task Write(NetworkStream stream, int length, byte[] body)
+async Task Write(Stream stream, int length, byte[] body)
 {
     byte[] header = new byte[4];
     BinaryPrimitives.WriteInt32BigEndian(header, length);
@@ -66,7 +69,7 @@ async Task Write(NetworkStream stream, int length, byte[] body)
     await stream.WriteAsync(header.AsMemory(1), stop.Token);
     await stream.WriteAsync(body, stop.Token);
 }
-async Task<int> ReadStatus(NetworkStream stream)
+async Task<int> ReadStatus(Stream stream)
 {
     byte[] header = new byte[4];
     await stream.ReadExactlyAsync(header, stop.Token);
@@ -78,12 +81,13 @@ async Task<int> ReadStatus(NetworkStream stream)
 }
 try
 {
+    await TlsChecks.Run(server.Port, stop.Token);
     using var idle = await Connect();
     var watch = System.Diagnostics.Stopwatch.StartNew();
     async Task<bool> Trickle()
     {
         using var slow = await Connect();
-        var stream = slow.GetStream();
+        var stream = slow;
         await Write(stream, 100, [32]);
         var read = stream.ReadAsync(new byte[1], stop.Token).AsTask();
         while (await Task.WhenAny(read, Task.Delay(5000, stop.Token)) != read)
@@ -91,14 +95,19 @@ try
         return await read == 0 && watch.Elapsed.TotalSeconds is >= 33 and < 43;
     }
     var trickle = Trickle();
-    var idleRead = idle.GetStream().ReadAsync(new byte[1], stop.Token).AsTask();
+    async Task<bool> Idle()
+    {
+        int read = await idle.ReadAsync(new byte[1], stop.Token);
+        return read == 0 && watch.Elapsed.TotalSeconds is >= 28 and < 34;
+    }
+    var idleRead = Idle();
     var replies = await Task.WhenAll(Enumerable.Range(0, 60).Select(i => Send(new { action = "get_users" })));
     Check(replies.All(r => Status(r) == 401) && !idleRead.IsCompleted, "60 concurrent requests alongside idle client");
     foreach (int length in new[] { -1, 0, 1048577 })
     {
         using var bad = await Connect();
-        await Write(bad.GetStream(), length, []);
-        Check(await ReadStatus(bad.GetStream()) == 400, "invalid length " + length);
+        await Write(bad, length, []);
+        Check(await ReadStatus(bad) == 400, "invalid length " + length);
     }
     foreach (string json in new[] { "[]", "{", "{}", """{"action":1}""" })
         Check(Status(await client.SendAsync(json)) == 400, "invalid JSON or action");
@@ -134,7 +143,7 @@ try
     foreach (int size in new[] { plain.Length - 1, plain.Length })
     {
         using var tcp = await Connect();
-        var stream = tcp.GetStream();
+        var stream = tcp;
         await Write(stream, metadata.Length, metadata);
         Check(await ReadStatus(stream) == 100, "upload ready");
         await Write(stream, size, size == plain.Length ? encrypted.EncryptedBytes[..70000] : []);
@@ -168,11 +177,11 @@ try
         history.GetProperty("blocks").GetArrayLength() == 4, "16 verifies produce one VERIFIED and valid chain");
     using (var lost = await Connect())
     {
-        var stream = lost.GetStream();
+        var stream = lost;
         await Write(stream, metadata.Length, metadata);
         Check(await ReadStatus(stream) == 100, "ready before disconnect");
         await Write(stream, plain.Length, encrypted.EncryptedBytes);
-        lost.Client.Shutdown(SocketShutdown.Send);
+        await lost.ShutdownAsync();
         // Close without consuming the final response.
     }
     await using var count = new NpgsqlCommand("SELECT count(*) FROM document_transfers", db);
@@ -181,7 +190,7 @@ try
     Check((long)(await count.ExecuteScalarAsync())! == 4 && directory.GetFiles().Length == 4,
         "committed file survives unread response");
     Check(Status(await Send(new { action = "get_sent", sessionToken = sender })) == 200, "sent list");
-    Check(await idleRead == 0 && watch.Elapsed.TotalSeconds is >= 28 and < 34, "30 second idle timeout");
+    Check(await idleRead, "30 second idle timeout");
     Check(await trickle, "35 second test deadline despite progress");
     Check(Status(await Send(new { action = "get_inbox", sessionToken = receiver })) == 200, "listener remains live");
     var commit = server.Handler.CommitUpload;

@@ -1,5 +1,12 @@
 # TODO.md — рабочая очередь и тесты
 
+## v1.7.0-beta.3 · 29.12.2026
+
+Протокол всех команд переведён на SslStream с закреплением SHA-256 самоподписанного сертификата localhost. Скрипт Setup-Tls.ps1 и README.md описывают установку и смену. Порт доступен только локально. Сборки и Tests/Run.ps1 прошли, включая отказ открытого TCP, неверного отпечатка, имени и срока, запись байтов под TLS на синтетическом сообщении, проверку двух браузерных профилей и регрессии beta.2. Браузерный тест использует HTTP на loopback и отдельный тестовый сертификат для TCP. Личное хранилище сертификатов пользователя не настраивалось.
+
+Следующий этап — срок сессий, отзыв, проверка билетов и защита от повторов.
+
+
 ## v1.7.0-beta.2 · 29.12.2026
 
 Сборка обоих проектов и Tests/Run.ps1 прошли. Два отдельных профиля Edge вошли, отправили, проверили и скачали синтетический файл через Blazor, повторная ссылка дала 404. PostgreSQL 17 в отдельном кластере. Проверены конкурирующий сброс, прерывание загрузки, параллельные клиенты и VERIFIED. При имитации потери ответа после настоящих COMMIT и ROLLBACK сервер проверил запись под блокировкой на новом соединении. При недоступности БД файл сохраняется до ручной сверки. Тесты не меняют рабочую БД. Объём очереди расшифрованных файлов ограничен 128 МиБ и 256 билетами. Сведения ниже о незавершённых проверках beta.2 относятся к предыдущему состоянию.
@@ -49,11 +56,11 @@ PASS — одноразовый билет, 60 параллельных запр
 
 ## 2. beta.3 — P0 TLS / MITM (отчёт стр. 2–6)
 
-- [ ] TLS-01: define config server host/port, cert load and generation instructions (private key excluded from Git), trusted CA/hostname or securely distributed SHA256 certificate pin. Strict server-auth TLS; no accept-all callback, no plaintext fallback. Key storage/access/rotation plan; dev self-signed allowed safely.
-- [ ] TLS-02: NetworkStream+SslStream on both sides; AuthenticateAsServerAsync/AuthenticateAsClientAsync and cancellation; encryption before any app data including login. Adapt frame helpers to stream partial I/O; preserve protocol and length caps; test all three ClientSocket public send/download paths. Proper dispose leaveOpen semantics.
-- [ ] TLS-03: TLS versions secure, validation wrong/unknown/expired/pin mismatch, disconnect/timeout; demonstrate traffic capture local/test only (no private production data). Document that browser HTTPS is separate and master AES key/server access means not E2EE. Never recommend custom crypto protocol over vetted TLS without justified requirement.
+- [x] TLS-01: define config server host/port, cert load and generation instructions (private key excluded from Git), trusted CA/hostname or securely distributed SHA256 certificate pin. Strict server-auth TLS; no accept-all callback, no plaintext fallback. Key storage/access/rotation plan; dev self-signed allowed safely.
+- [x] TLS-02: NetworkStream+SslStream on both sides; AuthenticateAsServerAsync/AuthenticateAsClientAsync and cancellation; encryption before any app data including login. Adapt frame helpers to stream partial I/O; preserve protocol and length caps; test all three ClientSocket public send/download paths. Proper dispose leaveOpen semantics.
+- [x] TLS-03: TLS versions secure, validation wrong/unknown/expired/pin mismatch, disconnect/timeout; demonstrate traffic capture local/test only (no private production data). Document that browser HTTPS is separate and master AES key/server access means not E2EE. Never recommend custom crypto protocol over vetted TLS without justified requirement.
 - [ ] TLS-04: before any LAN deployment verify listener config/firewall and certificate validation; while local keep loopback. No accepting Any for convenience. Optional recipient RSA/ECDH key-wrap/E2EE considered separately (not agreed core scope).
-- [ ] TLS-05: update run README/protocol and build+test; tag beta.3.
+- [x] TLS-05: update run README/protocol and build+test; tag beta.3.
 
 ## 3. beta.4 — P1 sessions, authorization, replay, Web (отчёт стр. 5–6)
 
@@ -136,7 +143,7 @@ Use synthetic test accounts and docs, isolated DB and storage for corruption/loa
 - [ ] Send partial frame header/body, invalid JSON/action/negative length/1MiB+ JSON/100MiB+ files; safe reject, no huge allocations/hang; malformed metadata invalid credentials before .enc file creation.
 - [ ] Interrupt upload midway, no orphan partial data and server continues; lost response after DB commit doesn't delete stored file. Retry/idempotency. Verify upload rejected before body works on actual ClientSocket without unhandled exception.
 - [ ] Simultaneous valid uploads, simultaneous verify same document -> no duplicate VERIFIED / inconsistent chain, parallel history/read/download, consistent status; DB transaction/locks correct.
-- [ ] TLS handshake valid, wrong cert/host/pin/expiry rejected; plaintext rejected, no downgrade; test data traffic not readable; disconnect/timeout; concurrent TLS clients.
+- [x] TLS handshake valid, wrong cert/host/pin/expiry rejected; plaintext rejected, no downgrade; test data traffic not readable; disconnect/timeout; concurrent TLS clients.
 - [ ] Replay identical state-changing requestId/timestamp rejected or idempotent; stale/out-of-window/invalid timestamp, different legitimate request accepted, cross-session isolation.
 
 ### TEST-DOC

@@ -3,3 +3,15 @@
 Server/appsettings.json
 # Encrypted document storage
 Server/Storage/Documents/
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.backup
+*.dump
+*.log
+.env*
+*.eml
+*.sha256
