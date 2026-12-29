@@ -1,5 +1,12 @@
 # ROADMAP.md — Secure Documents
 
+## v1.7.0-beta.8 · 29.12.2026
+
+Tests/Run.ps1 -WithOllama прошёл на qwen3:1.7b. Синтетические паспорт и счёт дали HIGH. Проверены некорректная схема и неизвестные значения, ограничение DOCX, отмена, отсутствие модели через тестовый обработчик, принудительное подтверждение в Edge для неподдерживаемого формата, запись и чтение категорий. 005_analysis.sql хранит только разрешённые коды. Модель советует, сервер ей не доверяет. Данные свыше 4 МиБ или 12 000 символов не получают автоматический LOW.
+
+При смене файла отменяется предыдущий анализ. Полноценная проверка OCR, PDF и произвольных языков не заявлена.
+
+
 ## v1.7.0-beta.7 · 29.12.2026
 
 004_audit.sql заменяет FK к передаче независимой историей transfer_audit. DELETE доступен только получателю. Передача исчезает из Inbox и Sent, имя и участники остаются в истории. Событие DELETED и очередь удаления файла фиксируются одной транзакцией. Обработчик повторяет удаление при старте и раз в минуту. Перед VERIFIED сервер проверяет размер, GCM и SHA-256. Сборка и полный тест на отдельном кластере прошли, включая повреждённый файл, изменение блока, отказ посторонним, параллельное удаление и подтверждение, повтор после удержания файла, приватную историю и удаление в Edge.
@@ -66,7 +73,7 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 | v1.7.0-beta.5 | Authentication Security | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.6 | Architecture Refactoring | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | Проверено локально, подробности в начале файла. |
-| v1.7.0-beta.8 | AI Integration | План |
+| v1.7.0-beta.8 | AI Integration | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.9 | User Experience (Account/Settings/Email) | План |
 | v1.7.0-rc.1 | Release Candidate: regression, clean install | План |
 | v1.7.0 | Stable | Только при прохождении критериев ниже. |
@@ -144,9 +151,9 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 
 ## 9. Этап 7 — beta.8: AI Integration
 
-- [ ] Исправить наблюдённые LOW вместо HIGH и leakage detectedData. Неизвестная/сбойная классификация не равно LOW; строго нормализованные категории, значения не сохранять. Правила high-risk independent от LLM. Проверить prompts и structured schema, extraction bounds, timeout/cancellation, outdated file analysis.
-- [ ] HIGH — явное подтверждение; MEDIUM предупреждение; LOW обычная отправка. Если анализ выполняется — дождаться или явно продолжить без него (status записать). Привязать результат к выбранному файлу; подмена не использует старое подтверждение.
-- [ ] Persist documentType/sensitivity/detectedCategories/status (при необходимости model version/confirmation) в DB migration, show in Sent/Inbox, translation of labels. AI не блокирует основной безопасный путь при отключении сервиса без понятной альтернативы; поддерживаемые file types указаны. Для политики, обязательной на уровне защиты, server-side trusted enforcement.
+- [x] Исправить наблюдённые LOW вместо HIGH и leakage detectedData. Неизвестная/сбойная классификация не равно LOW; строго нормализованные категории, значения не сохранять. Правила high-risk independent от LLM. Проверить prompts и structured schema, extraction bounds, timeout/cancellation, outdated file analysis.
+- [x] HIGH — явное подтверждение; MEDIUM предупреждение; LOW обычная отправка. Если анализ выполняется — дождаться или явно продолжить без него (status записать). Привязать результат к выбранному файлу; подмена не использует старое подтверждение.
+- [x] Persist documentType/sensitivity/detectedCategories/status (при необходимости model version/confirmation) в DB migration, show in Sent/Inbox, translation of labels. AI не блокирует основной безопасный путь при отключении сервиса без понятной альтернативы; поддерживаемые file types указаны. Для политики, обязательной на уровне защиты, server-side trusted enforcement.
 - [ ] Tests benign vs sensitive, synthetic data with fictional disclaimer, unknown/malformed JSON, document prompt injection, disabled Ollama, unsupported/PDF, size caps, selecting file B while A анализируется, categories only, persistence/recipient UI. Commit/tag beta.8.
 
 ## 10. Этап 8 — beta.9: User Experience / Account, Settings, Email

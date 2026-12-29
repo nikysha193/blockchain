@@ -1,0 +1,7 @@
+BEGIN;
+ALTER TABLE document_transfers
+    ADD COLUMN IF NOT EXISTS analysis_status varchar(20) NOT NULL DEFAULT 'NOT_ANALYZED',
+    ADD COLUMN IF NOT EXISTS document_type varchar(20) NOT NULL DEFAULT 'UNKNOWN',
+    ADD COLUMN IF NOT EXISTS sensitivity varchar(10) NOT NULL DEFAULT 'UNKNOWN',
+    ADD COLUMN IF NOT EXISTS categories text[] NOT NULL DEFAULT '{}';
+COMMIT;

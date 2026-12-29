@@ -77,6 +77,7 @@
                                 To @document.ReceiverUsername
                                 · @FormatFileSize(document.FileSize)
                                 · @document.CreatedAt
+                                <div>AI · @document.AnalysisStatus · @document.DocumentType · @document.Sensitivity @string.Join(" · ", document.Categories)</div>
                             </small>
                         </div>
 

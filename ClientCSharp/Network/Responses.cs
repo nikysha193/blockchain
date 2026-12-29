@@ -58,6 +58,10 @@ internal sealed class HistoryResponse
 
 internal sealed class InboxDocument
 {
+    public string AnalysisStatus { get; set; } = "";
+    public string DocumentType { get; set; } = "";
+    public string Sensitivity { get; set; } = "";
+    public string[] Categories { get; set; } = [];
     public int Id { get; set; }
 
     public string SenderUsername { get; set; } = "";
@@ -99,6 +103,10 @@ internal sealed class SendResponse
 
 internal sealed class SentDocument
 {
+    public string AnalysisStatus { get; set; } = "";
+    public string DocumentType { get; set; } = "";
+    public string Sensitivity { get; set; } = "";
+    public string[] Categories { get; set; } = [];
     public int Id { get; set; }
 
     public string ReceiverUsername { get; set; } = "";

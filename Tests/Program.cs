@@ -134,7 +134,7 @@ try
     var encrypted = DocumentCrypto.Encrypt(plain);
     string Metadata(string sessionToken, string name = "test.bin") => JsonSerializer.Serialize(new
     {
-        action = "send_document", sessionToken, receiverId, originalFileName = name, fileSize = plain.Length,
+        action = "send_document", sessionToken, receiverId, analysis = new { Status = "ANALYZED", DocumentType = "GENERAL", Sensitivity = "LOW", Categories = new[] { "PASSPORT" } }, confirmed = true, originalFileName = name, fileSize = plain.Length,
         documentHash = encrypted.DocumentHash, aesKey = encrypted.AesKeyBase64,
         aesNonce = encrypted.NonceBase64, aesTag = encrypted.TagBase64
     });
@@ -167,6 +167,9 @@ try
     }
     var ids = await Task.WhenAll(Upload(), Upload(), Upload());
     Check(ids.Distinct().Count() == 3 && directory.GetFiles().Length == 3, "concurrent uploads");
+    var classified = Parse(await Send(new { action = "get_inbox", sessionToken = receiver })).GetProperty("documents")[0];
+    Check(classified.GetProperty("sensitivity").GetString() == "HIGH" &&
+        classified.GetProperty("categories")[0].GetString() == "PASSPORT", "safe metadata persisted and visible");
     int transferId = ids[0];
     Task<DownloadedDocumentPacket> Download(string sessionToken) => client.DownloadDocumentAsync(
         JsonSerializer.Serialize(new { action = "download_document", sessionToken, transferId }));
@@ -286,6 +289,7 @@ try
     Check(Status(await Send(new { action = "logout", sessionToken = newToken })) == 200 &&
         Status(await Send(new { action = "session", sessionToken = newToken })) == 401, "logout revocation");
     await AuthChecks.Run(settings.ConnectionString, password);
+    await AiChecks.Run();
     await BrowserFlow.Run(server.Port, password, stop.Token);
 }
 finally

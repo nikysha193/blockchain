@@ -44,6 +44,11 @@ internal sealed class DocumentService(DocumentRepository repository, DocumentSto
             !IsBase64(key, 32) || !IsBase64(nonce, 12) || !IsBase64(tag, 16))
             return Error(400, "Invalid document metadata");
 
+        Analysis analysis = Analysis.FromRequest(data);
+        if (data.TryGetProperty("analysis", out _) && analysis.NeedsConfirmation &&
+            (!data.TryGetProperty("confirmed", out var flag) || flag.ValueKind != JsonValueKind.True))
+            return Error(400, "Confirmation required");
+
         if (!await repository.CanSendToAsync(session, receiver, token))
             return Error(404, "Receiver unavailable");
 
@@ -65,7 +70,7 @@ internal sealed class DocumentService(DocumentRepository repository, DocumentSto
             }
             token.ThrowIfCancellationRequested();
             var response = await repository.CreateDocumentTransferAsync(session, receiver, name, stored,
-                size, hash, key, nonce, tag, () => committing = true, token);
+                size, hash, key, nonce, tag, analysis, () => committing = true, token);
             if (!committing || JsonSerializer.Deserialize<JsonElement>(response).GetProperty("success").GetBoolean())
                 return response;
 

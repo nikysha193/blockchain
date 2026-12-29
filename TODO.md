@@ -1,5 +1,12 @@
 # TODO.md — рабочая очередь и тесты
 
+## v1.7.0-beta.8 · 29.12.2026
+
+Tests/Run.ps1 -WithOllama прошёл на qwen3:1.7b. Синтетические паспорт и счёт дали HIGH. Проверены некорректная схема и неизвестные значения, ограничение DOCX, отмена, отсутствие модели через тестовый обработчик, принудительное подтверждение в Edge для неподдерживаемого формата, запись и чтение категорий. 005_analysis.sql хранит только разрешённые коды. Модель советует, сервер ей не доверяет. Данные свыше 4 МиБ или 12 000 символов не получают автоматический LOW.
+
+При смене файла отменяется предыдущий анализ. Полноценная проверка OCR, PDF и произвольных языков не заявлена.
+
+
 ## v1.7.0-beta.7 · 29.12.2026
 
 004_audit.sql заменяет FK к передаче независимой историей transfer_audit. DELETE доступен только получателю. Передача исчезает из Inbox и Sent, имя и участники остаются в истории. Событие DELETED и очередь удаления файла фиксируются одной транзакцией. Обработчик повторяет удаление при старте и раз в минуту. Перед VERIFIED сервер проверяет размер, GCM и SHA-256. Сборка и полный тест на отдельном кластере прошли, включая повреждённый файл, изменение блока, отказ посторонним, параллельное удаление и подтверждение, повтор после удержания файла, приватную историю и удаление в Edge.
@@ -130,11 +137,11 @@ PASS — одноразовый билет, 60 параллельных запр
 
 ## 7. beta.8 — AI P1 (отчёт AI partial + runtime result)
 
-- [ ] AI-01 test 29.12 synthetic file got LOW in spite of passport/bank account. Investigate truncation/schema/LLM instruction and default NormalizeSensitivity->LOW. LOW only when supported successful analysis; UNKNOWN/UNSUPPORTED/ERROR/NOT_ANALYZED states for failure. Add deterministic minimum sensitivity rules for sensitive categories and false-negative tests; disclaimer "fictional" not reason to lower risk. Do not treat LLM as authoritative security control.
-- [ ] AI-02 result contains raw sensitive values although prompt asks only categories. Strict enum/allowlist for category codes, clamp lengths/counts/type/recommendation to safe output; no names/passports/accounts/emails/passwords or freeform content from doc in DB/log/UI beyond intended file. Treat model output and document contents as untrusted, defend prompt injection and avoid rendering raw HTML. Safe generic recommendation localized.
-- [ ] AI-03 parse API response strictly; valid JSON schema, missing/invalid/extra fields handled conservatively (no default to safe), status distinction. Version model/config if saved; timeouts, cancel on file change/dispose/navigation, tie analysis result/confirmation to file identity/hash/generation. Use bounded extraction (first 12k chars, avoid reading entire huge files and unbounded ZIP expansion, limit XML) and handle .rtf/text/docx; PDF/image OCR optional only if resources/time and asked.
-- [ ] AI-04 no sending while pending unless explicit informed skip; HIGH confirmation, MEDIUM warning, LOW ordinary, unavailable/unsupported explicit continue-without-analysis option with honest status. CanSend and handlers agree, file B cannot inherit A's confirmation. If direct TCP client bypasses advisory AI it must not affect core auth/crypto; decide whether strict business confirmation requires trusted backend validation.
-- [ ] AI-05 DB migration save category/status/documentType/sensitivity (and useful audit metadata, not raw data), update DTO and Send/Inbox/Sent UI. Ensure recipient sees permitted metadata without exposing more than needed. AI remains local Ollama qwen3:1.7b.
+- [x] AI-01 test 29.12 synthetic file got LOW in spite of passport/bank account. Investigate truncation/schema/LLM instruction and default NormalizeSensitivity->LOW. LOW only when supported successful analysis; UNKNOWN/UNSUPPORTED/ERROR/NOT_ANALYZED states for failure. Add deterministic minimum sensitivity rules for sensitive categories and false-negative tests; disclaimer "fictional" not reason to lower risk. Do not treat LLM as authoritative security control.
+- [x] AI-02 result contains raw sensitive values although prompt asks only categories. Strict enum/allowlist for category codes, clamp lengths/counts/type/recommendation to safe output; no names/passports/accounts/emails/passwords or freeform content from doc in DB/log/UI beyond intended file. Treat model output and document contents as untrusted, defend prompt injection and avoid rendering raw HTML. Safe generic recommendation localized.
+- [x] AI-03 parse API response strictly; valid JSON schema, missing/invalid/extra fields handled conservatively (no default to safe), status distinction. Version model/config if saved; timeouts, cancel on file change/dispose/navigation, tie analysis result/confirmation to file identity/hash/generation. Use bounded extraction (first 12k chars, avoid reading entire huge files and unbounded ZIP expansion, limit XML) and handle .rtf/text/docx; PDF/image OCR optional only if resources/time and asked.
+- [x] AI-04 no sending while pending unless explicit informed skip; HIGH confirmation, MEDIUM warning, LOW ordinary, unavailable/unsupported explicit continue-without-analysis option with honest status. CanSend and handlers agree, file B cannot inherit A's confirmation. If direct TCP client bypasses advisory AI it must not affect core auth/crypto; decide whether strict business confirmation requires trusted backend validation.
+- [x] AI-05 DB migration save category/status/documentType/sensitivity (and useful audit metadata, not raw data), update DTO and Send/Inbox/Sent UI. Ensure recipient sees permitted metadata without exposing more than needed. AI remains local Ollama qwen3:1.7b.
 - [ ] AI-06 test Ollama unavailable/slow/cancelled, malformed JSON, hidden PII after truncation, prompt injections, benign vs highly sensitive, fake placeholders, unsupported types/large docx, concurrency new file, save/reload/recipient categories, no private values in DB/network logs. Tag beta.8.
 
 ## 8. beta.9 — UX P2, user-facing functions
@@ -189,8 +196,8 @@ Use synthetic test accounts and docs, isolated DB and storage for corruption/loa
 - [x] Earlier beta.1 AI reachable on actual Send (.txt) / analysis completed (NOT classification/metadata privacy pass).
 - [ ] Simple synthetic non-sensitive and sensitive examples; passport/bank/password/ID with fictional disclaimer escalated even if model deviates; labels safe categories, no values in persisted data.
 - [ ] HIGH requires explicit confirm, LOW/MEDIUM paths as agreed; no send while pending without explicit skip. File change cancels/stale result discarded.
-- [ ] Disabled Ollama, network timeout, malformed/missing JSON, unsupported image/PDF, empty text, Unicode/RTL, large text and zip bomb fixtures; valid UNKNOWN/ERROR status and usable secure send policy.
-- [ ] DB result saved and appears to permissible users in Inbox/Sent, no data leakage via model or configuration.
+- [x] Disabled Ollama, network timeout, malformed/missing JSON, unsupported image/PDF, empty text, Unicode/RTL, large text and zip bomb fixtures; valid UNKNOWN/ERROR status and usable secure send policy.
+- [x] DB result saved and appears to permissible users in Inbox/Sent, no data leakage via model or configuration.
 
 ### TEST-UI / CLEAN INSTALL
 - [ ] Login ↔ Register ↔ Forgot Password links, dashboard account menu and logout/login, no dead-end/404, Account and Settings functionality.

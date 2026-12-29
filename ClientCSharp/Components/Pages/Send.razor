@@ -1,3 +1,5 @@
+@implements IDisposable
+@using SecureDocuments.Network
 @page "/send"
 @rendermode InteractiveServer
 
@@ -65,7 +67,7 @@
                 }
                 else
                 {
-                    <select @bind="receiverId"
+                    <select @bind="receiverId" @bind:after="ResetConfirmation"
                             disabled="@sending">
 
                         <option value="0">
@@ -195,7 +197,7 @@
                                     Detected sensitive data
                                 </span>
 
-                                @if (aiResult.DetectedData.Count == 0)
+                                @if (aiResult.Categories.Length == 0)
                                 {
                                     <strong>
                                         None detected
@@ -204,7 +206,7 @@
                                 else
                                 {
                                     <ul>
-                                        @foreach (var item in aiResult.DetectedData)
+                                        @foreach (var item in aiResult.Categories)
                                         {
                                             <li>
                                                 @item
@@ -221,7 +223,7 @@
                                 </span>
 
                                 <strong>
-                                    @aiResult.Recommendation
+                                    @(aiResult.Sensitivity switch { "HIGH" => "Only share if essential.", "MEDIUM" => "Check recipient and remove unnecessary personal details.", "LOW" => "Check the document before sending.", _ => "No reliable risk assessment." })
                                 </strong>
                             </div>
 
@@ -237,6 +239,16 @@
                 </div>
             }
 
+
+            @if (selectedFile != null && aiResult?.NeedsConfirmation == true)
+            {
+                <label @key="selectedFile">
+                    <input class="confirm-analysis" type="checkbox" @bind="confirmed" disabled="@sending" />
+                    @(aiResult.Status == "ANALYZED"
+                        ? "High sensitivity. I have checked the recipient and confirm sharing."
+                        : $"Analysis incomplete ({aiResult.Status}). Send without analysis.")
+                </label>
+            }
 
             @if (!string.IsNullOrWhiteSpace(statusMessage))
             {
@@ -1085,7 +1097,7 @@
         new DocumentAiService();
 
 
-    private DocumentAiResult? aiResult;
+    private Analysis? aiResult;
 
 
     private bool aiAnalyzing =
@@ -1122,7 +1134,7 @@
         !sending &&
         !loadingUsers &&
         receiverId > 0 &&
-        selectedFile != null;
+        selectedFile != null && !aiAnalyzing && aiResult != null && (!aiResult.NeedsConfirmation || confirmed);
 
 
     protected override async Task OnInitializedAsync()
@@ -1245,267 +1257,71 @@
     }
 
 
-    private async Task OnFileSelected(
-        InputFileChangeEventArgs eventArgs
-    )
+    private CancellationTokenSource? analysisWork;
+    private bool confirmed;
+    private void ResetConfirmation() => confirmed = false;
+    private string? analyzedHash;
+
+    public void Dispose() => analysisWork?.Cancel();
+
+    private async Task OnFileSelected(InputFileChangeEventArgs eventArgs)
     {
-        statusMessage =
-            "";
-
-        sendSucceeded =
-            false;
-
-        aiResult =
-            null;
-
-        aiMessage =
-            "";
-
-
-        IBrowserFile file =
-            eventArgs.File;
-
-
-        if (file.Size <= 0)
+        if (sending) return;
+        analysisWork?.Cancel();
+        using var work = new CancellationTokenSource();
+        analysisWork = work;
+        var token = work.Token;
+        sendSucceeded = confirmed = false;
+        selectedFile = null;
+        aiAnalyzing = false;
+        analyzedHash = null;
+        aiResult = null;
+        statusMessage = "";
+        IBrowserFile file = eventArgs.File;
+        if (file.Size is <= 0 or > MaxFileSize)
         {
-            selectedFile =
-                null;
-
-            statusMessage =
-                "The selected file is empty.";
-
+            statusMessage = "Select a non-empty file up to 25 MiB.";
+            analysisWork = null;
             return;
         }
-
-
-        if (file.Size >
-            MaxFileSize)
-        {
-            selectedFile =
-                null;
-
-            statusMessage =
-                "Maximum file size is 25 MB.";
-
-            return;
-        }
-
-
-        selectedFile =
-            file;
-
-
-        // AI analysis is optional.
-        //
-        // If Ollama is unavailable or the file type
-        // is not supported yet, normal secure sending
-        // still works.
-        await AnalyzeSelectedFileAsync(
-            file
-        );
-    }
-
-
-    // ==========================================
-    // AI DOCUMENT ANALYSIS
-    // ==========================================
-
-    private async Task AnalyzeSelectedFileAsync(
-        IBrowserFile file
-    )
-    {
-        aiAnalyzing =
-            true;
-
-        aiResult =
-            null;
-
-        aiMessage =
-            "";
-
-
+        selectedFile = file;
+        aiAnalyzing = true;
         try
         {
-            string? extractedText =
-                await ExtractTextForAiAsync(
-                    file
-                );
-
-
-            if (string.IsNullOrWhiteSpace(
-                    extractedText
-                ))
+            string extension = Path.GetExtension(file.Name).ToLowerInvariant();
+            Analysis result;
+            if (!TextExtractor.Supported(extension)) result = Analysis.Unknown("UNSUPPORTED");
+            else if (file.Size > TextExtractor.MaxInput) result = Analysis.Unknown("UNKNOWN");
+            else
             {
-                aiMessage =
-                    "AI analysis currently supports text-based files and .docx. The document can still be sent securely.";
-
-                return;
+                byte[] bytes = new byte[(int)file.Size];
+                string text;
+                try
+                {
+                    await using var stream = file.OpenReadStream(MaxFileSize, token);
+                    await stream.ReadExactlyAsync(bytes, token);
+                    text = await TextExtractor.ReadAsync(bytes, extension, token);
+                    token.ThrowIfCancellationRequested();
+                    analyzedHash = Convert.ToHexString(SHA256.HashData(bytes));
+                }
+                finally { CryptographicOperations.ZeroMemory(bytes); }
+                result = await aiService.AnalyzeAsync(text, token);
             }
-
-
-            aiResult =
-                await aiService.AnalyzeAsync(
-                    extractedText
-                );
+            if (!token.IsCancellationRequested) aiResult = result;
         }
-
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            aiMessage =
-                "Local AI is unavailable. Make sure Ollama is running. Secure sending still works.";
+            if (!token.IsCancellationRequested) aiResult = Analysis.Unknown("ERROR");
         }
-
-        catch (TaskCanceledException)
-        {
-            aiMessage =
-                "AI analysis timed out. Secure sending still works.";
-        }
-
-        catch
-        {
-            aiMessage =
-                "AI analysis could not be completed. Secure sending still works.";
-        }
-
         finally
         {
-            aiAnalyzing =
-                false;
-        }
-    }
-
-
-    // ==========================================
-    // EXTRACT TEXT FOR AI
-    // ==========================================
-
-    private static async Task<string?>
-        ExtractTextForAiAsync(
-            IBrowserFile file
-        )
-    {
-        string extension =
-            Path.GetExtension(
-                file.Name
-            )
-            .ToLowerInvariant();
-
-
-        // Plain-text formats.
-        string[] textExtensions =
-        {
-            ".txt",
-            ".md",
-            ".csv",
-            ".json",
-            ".xml",
-            ".log",
-            ".rtf"
-        };
-
-
-        if (textExtensions.Contains(
-                extension
-            ))
-        {
-            await using Stream stream =
-                file.OpenReadStream(
-                    MaxFileSize
-                );
-
-
-            using var reader =
-                new StreamReader(
-                    stream,
-                    Encoding.UTF8,
-                    detectEncodingFromByteOrderMarks: true,
-                    leaveOpen: false
-                );
-
-
-            return await reader
-                .ReadToEndAsync();
-        }
-
-
-        // DOCX is a ZIP archive.
-        // Text is stored inside word/document.xml.
-        if (extension == ".docx")
-        {
-            await using Stream stream =
-                file.OpenReadStream(
-                    MaxFileSize
-                );
-
-
-            using var memoryStream =
-                new MemoryStream();
-
-
-            await stream.CopyToAsync(
-                memoryStream
-            );
-
-
-            memoryStream.Position =
-                0;
-
-
-            using var archive =
-                new ZipArchive(
-                    memoryStream,
-                    ZipArchiveMode.Read
-                );
-
-
-            ZipArchiveEntry? documentEntry =
-                archive.GetEntry(
-                    "word/document.xml"
-                );
-
-
-            if (documentEntry == null)
+            if (ReferenceEquals(work, analysisWork))
             {
-                return null;
+                analysisWork = null;
+                aiAnalyzing = false;
             }
-
-
-            await using Stream documentStream =
-                documentEntry.Open();
-
-
-            XDocument xml =
-                await XDocument.LoadAsync(
-                    documentStream,
-                    LoadOptions.None,
-                    CancellationToken.None
-                );
-
-
-            XNamespace wordNamespace =
-                "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-
-
-            IEnumerable<string> textParts =
-                xml.Descendants(
-                    wordNamespace + "t"
-                )
-                .Select(
-                    element =>
-                        element.Value
-                );
-
-
-            return string.Join(
-                " ",
-                textParts
-            );
         }
-
-
-        return null;
     }
-
 
     private async Task SendDocument()
     {
@@ -1561,6 +1377,8 @@
                 );
 
 
+            if (analyzedHash != null && analyzedHash != encryptedDocument.DocumentHash)
+                throw new InvalidDataException("File changed since analysis");
             encryptedBytes =
                 encryptedDocument
                     .EncryptedBytes;
@@ -1588,6 +1406,7 @@
                         receiverId =
                             receiverId,
 
+                        analysis = aiResult, confirmed,
                         originalFileName =
                             selectedFile.Name,
 

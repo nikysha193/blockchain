@@ -1,7 +1,9 @@
-param([string]$Bin = 'C:\Program Files\PostgreSQL\17\bin')
+param([string]$Bin = 'C:\Program Files\PostgreSQL\17\bin', [switch]$WithOllama)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("sd-test-" + [guid]::NewGuid().ToString('N'))
 $started = $false
+$oldOllama = $env:SD_TEST_OLLAMA
+if ($WithOllama) { $env:SD_TEST_OLLAMA = '1' }
 $pw = [IO.Path]::GetTempFileName()
 $oldPassword = $env:SD_TEST_PASSWORD
 try {
@@ -17,6 +19,7 @@ try {
     if ($LASTEXITCODE) { throw 'Integration tests failed' }
 }
 finally {
+    $env:SD_TEST_OLLAMA = $oldOllama
     Remove-Item -LiteralPath $pw -Force
     $env:SD_TEST_PASSWORD = $oldPassword
     if ($started) {

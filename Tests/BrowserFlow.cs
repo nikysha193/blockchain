@@ -59,6 +59,8 @@ internal sealed class BrowserFlow : IDisposable
                     return true;
                 })()
                 """);
+            await a.Wait("document.querySelector('.confirm-analysis') && document.querySelector('.send-button:disabled')", "explicit AI skip");
+            await a.Eval("document.querySelector('.confirm-analysis').click()");
             await a.Wait("document.querySelector('.send-button:enabled')", "upload enabled");
             await a.Eval("document.querySelector('.send-button').click()");
             await a.Wait("document.body.innerText.includes('sent securely')", "browser send");

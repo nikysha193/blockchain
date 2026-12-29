@@ -40,7 +40,7 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
     }
 
     public async Task<string> CreateDocumentTransferAsync(string token, int receiverId, string original,
-        string stored, long size, string hash, string key, string nonce, string tag,
+        string stored, long size, string hash, string key, string nonce, string tag, Analysis analysis,
         Action onCommitStarting, CancellationToken cancellation)
     {
         var sender = await sessions.FindAsync(token);
@@ -51,8 +51,8 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
         await using var tx = await db.BeginTransactionAsync(cancellation);
         await using var insert = new NpgsqlCommand("""
             INSERT INTO document_transfers(sender_id,receiver_id,original_file_name,stored_file_name,
-                file_size,document_hash,encrypted_aes_key,aes_nonce,aes_tag,status)
-            VALUES(@sender,@receiver,@original,@stored,@size,@hash,@key,@nonce,@tag,'Sent')
+                file_size,document_hash,encrypted_aes_key,aes_nonce,aes_tag,status,analysis_status,document_type,sensitivity,categories)
+            VALUES(@sender,@receiver,@original,@stored,@size,@hash,@key,@nonce,@tag,'Sent',@state,@type,@level,@categories)
             RETURNING id
             """, db, tx);
         insert.Parameters.AddWithValue("sender", sender.UserId);
@@ -64,6 +64,10 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
         insert.Parameters.AddWithValue("key", protector.ProtectKey(key));
         insert.Parameters.AddWithValue("nonce", nonce);
         insert.Parameters.AddWithValue("tag", tag);
+        insert.Parameters.AddWithValue("state", analysis.Status);
+        insert.Parameters.AddWithValue("type", analysis.DocumentType);
+        insert.Parameters.AddWithValue("level", analysis.Sensitivity);
+        insert.Parameters.AddWithValue("categories", analysis.Categories);
         int id = (int)(await insert.ExecuteScalarAsync(cancellation))!;
         await using var snapshot = new NpgsqlCommand("""
             INSERT INTO transfer_audit(id,sender_id,receiver_id,original_file_name)
@@ -89,7 +93,7 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
         await using var db = new NpgsqlConnection(connectionString);
         await db.OpenAsync();
         const string fields = """
-            SELECT dt.id,u.username,dt.original_file_name,dt.file_size,dt.status,dt.created_at
+            SELECT dt.id,u.username,dt.original_file_name,dt.file_size,dt.status,dt.created_at,dt.analysis_status,dt.document_type,dt.sensitivity,dt.categories
             FROM document_transfers dt JOIN users u ON
             """;
         string predicate = inbox
@@ -106,6 +110,8 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
                 id = reader.GetInt32(0), senderUsername = inbox ? reader.GetString(1) : "",
                 receiverUsername = inbox ? "" : reader.GetString(1), originalFileName = reader.GetString(2),
                 fileSize = reader.GetInt64(3), status = reader.GetString(4),
+                analysisStatus = reader.GetString(6), documentType = reader.GetString(7),
+                sensitivity = reader.GetString(8), categories = reader.GetFieldValue<string[]>(9),
                 createdAt = reader.GetDateTime(5).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             });
         }

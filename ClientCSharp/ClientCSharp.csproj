@@ -5,11 +5,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
 
-    <Version>1.7.0-beta.7</Version>
+    <Version>1.7.0-beta.8</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Tests" />
+    <Compile Include="../Shared/Analysis.cs" Link="Network/Analysis.cs" />
     <Compile Include="../Shared/Transport.cs" Link="Network/Transport.cs" />
     <Compile Include="../Shared/FrameConnection.cs" Link="Network/FrameConnection.cs" />
   </ItemGroup>
