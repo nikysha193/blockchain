@@ -1,0 +1,212 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using ClientCSharp.Auth;
+using ClientCSharp.Network;
+using ClientCSharp.Security;
+using Npgsql;
+using Server.Network;
+using Server.Security;
+
+static void Check(bool ok, string scenario)
+{
+    if (!ok) throw new Exception("FAIL " + scenario);
+    Console.WriteLine("PASS " + scenario);
+}
+
+static JsonElement Parse(string json) => JsonSerializer.Deserialize<JsonElement>(json);
+static int Status(string json) => Parse(json).GetProperty("status").GetInt32();
+var tickets = new LoginTicketStore();
+var ticket = tickets.CreateTicket("test", false, "en", false, Guid.NewGuid().ToString());
+int consumed = 0;
+Parallel.For(0, 100, i => { if (tickets.TryUseTicket(ticket, out _)) Interlocked.Increment(ref consumed); });
+Check(consumed == 1, "single-use ticket");
+
+var settings = new NpgsqlConnectionStringBuilder
+{
+    Host = "127.0.0.1", Port = int.Parse(args.Single()), Username = "sdtest",
+    Database = "postgres", Password = Environment.GetEnvironmentVariable("SD_TEST_PASSWORD")
+        ?? throw new Exception("Run via Tests/Run.ps1")
+};
+await using var db = new NpgsqlConnection(settings.ConnectionString);
+await db.OpenAsync();
+await using var schema = new NpgsqlCommand("""
+    CREATE TABLE users(id serial PRIMARY KEY, username varchar(50) UNIQUE NOT NULL,
+        email varchar(100) UNIQUE NOT NULL, password_hash text NOT NULL, created_at timestamp DEFAULT now());
+    CREATE TABLE document_transfers(id serial PRIMARY KEY, sender_id int REFERENCES users,
+        receiver_id int REFERENCES users, original_file_name varchar(255), stored_file_name varchar(255) UNIQUE,
+        file_size bigint, document_hash text, encrypted_aes_key text, aes_nonce text, aes_tag text,
+        status varchar(30) DEFAULT 'Sent', created_at timestamp DEFAULT now(), CHECK(sender_id <> receiver_id));
+    CREATE TABLE blockchain_blocks(id serial PRIMARY KEY, transfer_id int REFERENCES document_transfers ON DELETE CASCADE,
+        document_hash text, action varchar(30), previous_hash text, block_hash text UNIQUE, created_at timestamp DEFAULT now());
+    """, db);
+await schema.ExecuteNonQueryAsync();
+
+var directory = Directory.CreateTempSubdirectory("sd-files-");
+using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+var server = new ServerSocket(settings.ConnectionString, directory.FullName,
+    new ServerKeyProtector(RandomNumberGenerator.GetBytes(32)), 0, TimeSpan.FromSeconds(35));
+Task running = server.StartAsync(stop.Token);
+var client = new ClientSocket(server.Port);
+Task<string> Send(object request) => client.SendAsync(JsonSerializer.Serialize(request), stop.Token);
+async Task<TcpClient> Connect()
+{
+    var tcp = new TcpClient();
+    await tcp.ConnectAsync(IPAddress.Loopback, server.Port, stop.Token);
+    return tcp;
+}
+async Task Write(NetworkStream stream, int length, byte[] body)
+{
+    byte[] header = new byte[4];
+    BinaryPrimitives.WriteInt32BigEndian(header, length);
+    await stream.WriteAsync(header.AsMemory(0, 1), stop.Token);
+    await stream.WriteAsync(header.AsMemory(1), stop.Token);
+    await stream.WriteAsync(body, stop.Token);
+}
+async Task<int> ReadStatus(NetworkStream stream)
+{
+    byte[] header = new byte[4];
+    await stream.ReadExactlyAsync(header, stop.Token);
+    int length = BinaryPrimitives.ReadInt32BigEndian(header);
+    if (length is <= 0 or > 1048576) throw new Exception("Bad response");
+    byte[] body = new byte[length];
+    await stream.ReadExactlyAsync(body, stop.Token);
+    return Status(Encoding.UTF8.GetString(body));
+}
+try
+{
+    using var idle = await Connect();
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    async Task<bool> Trickle()
+    {
+        using var slow = await Connect();
+        var stream = slow.GetStream();
+        await Write(stream, 100, [32]);
+        var read = stream.ReadAsync(new byte[1], stop.Token).AsTask();
+        while (await Task.WhenAny(read, Task.Delay(5000, stop.Token)) != read)
+            await stream.WriteAsync(new byte[] { 32 }, stop.Token);
+        return await read == 0 && watch.Elapsed.TotalSeconds is >= 33 and < 43;
+    }
+    var trickle = Trickle();
+    var idleRead = idle.GetStream().ReadAsync(new byte[1], stop.Token).AsTask();
+    var replies = await Task.WhenAll(Enumerable.Range(0, 60).Select(i => Send(new { action = "get_users" })));
+    Check(replies.All(r => Status(r) == 401) && !idleRead.IsCompleted, "60 concurrent requests alongside idle client");
+    foreach (int length in new[] { -1, 0, 1048577 })
+    {
+        using var bad = await Connect();
+        await Write(bad.GetStream(), length, []);
+        Check(await ReadStatus(bad.GetStream()) == 400, "invalid length " + length);
+    }
+    foreach (string json in new[] { "[]", "{", "{}", """{"action":1}""" })
+        Check(Status(await client.SendAsync(json)) == 400, "invalid JSON or action");
+
+    string password = Guid.NewGuid().ToString("N");
+    async Task<string> Account(string username)
+    {
+        var request = new { action = "register", username, email = username + "@example.invalid", password };
+        var results = await Task.WhenAll(Send(request), Send(request));
+        Check(results.Select(Status).Order().SequenceEqual(new[] { 200, 409 }), "concurrent registration");
+        return Parse(await Send(new { action = "login", username, password })).GetProperty("sessionToken").GetString()!;
+    }
+    string sender = await Account("alpha");
+    string receiver = await Account("bravo");
+    int receiverId = Parse(await Send(new { action = "get_users", sessionToken = sender }))
+        .GetProperty("users")[0].GetProperty("id").GetInt32();
+    byte[] plain = RandomNumberGenerator.GetBytes(150001);
+    var encrypted = DocumentCrypto.Encrypt(plain);
+    string Metadata(string sessionToken, string name = "test.bin") => JsonSerializer.Serialize(new
+    {
+        action = "send_document", sessionToken, receiverId, originalFileName = name, fileSize = plain.Length,
+        documentHash = encrypted.DocumentHash, aesKey = encrypted.AesKeyBase64,
+        aesNonce = encrypted.NonceBase64, aesTag = encrypted.TagBase64
+    });
+    using var source = new MemoryStream(encrypted.EncryptedBytes);
+    Check(Status(await client.SendDocumentAsync(Metadata(""), source, plain.Length)) == 401 &&
+        source.Position == 0, "unauthorized upload reads no body");
+    foreach (var name in new[] { "../test", "CON.txt" })
+        Check(Status(await client.SendDocumentAsync(Metadata(sender, name), source, plain.Length)) == 400 &&
+            source.Position == 0, "unsafe name");
+
+    byte[] metadata = Encoding.UTF8.GetBytes(Metadata(sender));
+    foreach (int size in new[] { plain.Length - 1, plain.Length })
+    {
+        using var tcp = await Connect();
+        var stream = tcp.GetStream();
+        await Write(stream, metadata.Length, metadata);
+        Check(await ReadStatus(stream) == 100, "upload ready");
+        await Write(stream, size, size == plain.Length ? encrypted.EncryptedBytes[..70000] : []);
+        if (size != plain.Length) Check(await ReadStatus(stream) == 400, "length mismatch");
+    }
+    await Task.Delay(500);
+    Check(directory.GetFiles().Length == 0, "interrupted upload cleanup");
+
+    async Task<int> Upload()
+    {
+        using var body = new MemoryStream(encrypted.EncryptedBytes);
+        var response = Parse(await client.SendDocumentAsync(Metadata(sender), body, plain.Length));
+        return response.GetProperty("transferId").GetInt32();
+    }
+    var ids = await Task.WhenAll(Upload(), Upload(), Upload());
+    Check(ids.Distinct().Count() == 3 && directory.GetFiles().Length == 3, "concurrent uploads");
+    int transferId = ids[0];
+    Task<DownloadedDocumentPacket> Download(string sessionToken) => client.DownloadDocumentAsync(
+        JsonSerializer.Serialize(new { action = "download_document", sessionToken, transferId }));
+    Check((await Download(sender)).EncryptedBytes.Length == 0, "sender cannot download");
+    var packet = await Download(receiver);
+    var info = Parse(packet.MetadataJson);
+    string Field(string name) => info.GetProperty(name).GetString()!;
+    Check(DocumentCrypto.Decrypt(packet.EncryptedBytes, Field("aesKey"), Field("aesNonce"), Field("aesTag"))
+        .SequenceEqual(plain) && Field("documentHash") == encrypted.DocumentHash, "byte-identical download");
+    Task<string> Verify(string sessionToken) => Send(new { action = "mark_verified", sessionToken, transferId });
+    Check(Status(await Verify(sender)) == 404, "sender cannot verify");
+    var verifies = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Verify(receiver)));
+    var history = Parse(await Send(new { action = "get_history", sessionToken = receiver }));
+    Check(verifies.All(v => Status(v) == 200) && history.GetProperty("chainValid").GetBoolean() &&
+        history.GetProperty("blocks").GetArrayLength() == 4, "16 verifies produce one VERIFIED and valid chain");
+    using (var lost = await Connect())
+    {
+        var stream = lost.GetStream();
+        await Write(stream, metadata.Length, metadata);
+        Check(await ReadStatus(stream) == 100, "ready before disconnect");
+        await Write(stream, plain.Length, encrypted.EncryptedBytes);
+        lost.Client.Shutdown(SocketShutdown.Send);
+        // Close without consuming the final response.
+    }
+    await using var count = new NpgsqlCommand("SELECT count(*) FROM document_transfers", db);
+    for (int i = 0; i < 50 && (long)(await count.ExecuteScalarAsync())! < 4; i++)
+        await Task.Delay(100);
+    Check((long)(await count.ExecuteScalarAsync())! == 4 && directory.GetFiles().Length == 4,
+        "committed file survives unread response");
+    Check(Status(await Send(new { action = "get_sent", sessionToken = sender })) == 200, "sent list");
+    Check(await idleRead == 0 && watch.Elapsed.TotalSeconds is >= 28 and < 34, "30 second idle timeout");
+    Check(await trickle, "35 second test deadline despite progress");
+    Check(Status(await Send(new { action = "get_inbox", sessionToken = receiver })) == 200, "listener remains live");
+    var commit = server.Handler.CommitUpload;
+    server.Handler.CommitUpload = async tx => { await tx.RollbackAsync(); throw new IOException(); };
+    using var rollbackBody = new MemoryStream(encrypted.EncryptedBytes);
+    Check(Status(await client.SendDocumentAsync(Metadata(sender), rollbackBody, plain.Length)) == 503 &&
+        directory.GetFiles().Length == 4, "lost acknowledgement after rollback removes only uncommitted file");
+    server.Handler.CommitUpload = async tx => { await tx.CommitAsync(); throw new IOException(); };
+    int confirmed = await Upload();
+    Check(confirmed > 0 && directory.GetFiles().Length == 5 && (long)(await count.ExecuteScalarAsync())! == 5,
+        "lost COMMIT acknowledgement resolved against PostgreSQL");
+    server.Handler.CommitUpload = commit;
+    string? reset = null;
+    server.Handler.DeliverReset = (_, code) => reset = code;
+    await Account("charlie");
+    string email = "charlie@example.invalid";
+    await Send(new { action = "forgot_password_request", email });
+    var resetRequest = new { action = "forgot_password_reset", email, code = reset, newPassword = Guid.NewGuid().ToString("N") };
+    var attempts = await Task.WhenAll(Send(resetRequest), Send(resetRequest));
+    Check(reset != null && attempts.Count(x => Status(x) == 200) == 1, "reset code consumed once");
+    await BrowserFlow.Run(server.Port, password, stop.Token);
+}
+finally
+{
+    stop.Cancel();
+    await running.WaitAsync(TimeSpan.FromSeconds(10));
+    directory.Delete(true);
+}

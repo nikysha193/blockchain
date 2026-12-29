@@ -11,6 +11,12 @@ public class ServerKeyProtector
     private readonly byte[] masterKey;
 
 
+    internal ServerKeyProtector(byte[] key)
+    {
+        if (key.Length != MasterKeySize) throw new ArgumentException(nameof(key));
+        masterKey = key.ToArray();
+    }
+
     public ServerKeyProtector()
     {
         masterKey =

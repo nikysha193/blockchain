@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
+
 namespace Server.Auth;
 
 public class SessionStore
 {
-    private readonly Dictionary<string, UserSession> sessions =
-        new Dictionary<string, UserSession>();
+    private readonly ConcurrentDictionary<string, UserSession> sessions =
+        new ConcurrentDictionary<string, UserSession>();
 
 
     public string CreateSession(
@@ -59,7 +61,7 @@ public class SessionStore
         string token
     )
     {
-        sessions.Remove(token);
+        sessions.TryRemove(token, out _);
     }
 }
 

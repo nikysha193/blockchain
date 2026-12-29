@@ -17,8 +17,7 @@ public class ApiHandler
     private readonly SessionStore sessionStore =
         new SessionStore();
 
-    private readonly ServerKeyProtector keyProtector =
-        new ServerKeyProtector();
+    private readonly ServerKeyProtector keyProtector;
 
 
     // ==========================================
@@ -29,22 +28,63 @@ public class ApiHandler
     // восстановления пароля.
     //
     // Email -> данные о коде.
-    private static readonly ConcurrentDictionary<
+    private readonly ConcurrentDictionary<
         string,
         PasswordResetData
     > resetCodes =
         new(StringComparer.OrdinalIgnoreCase);
 
 
-    public ApiHandler(string connectionString)
+    public ApiHandler(string connectionString, ServerKeyProtector? protector = null)
     {
         this.connectionString = connectionString;
+        keyProtector = protector ?? new ServerKeyProtector();
     }
 
+    public async Task<bool> CanSendToAsync(string token, int receiverId, CancellationToken cancellation)
+    {
+        if (!sessionStore.TryGetSession(token, out var sender) || sender.UserId == receiverId)
+            return false;
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellation);
+        await using var command = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = @id)", connection);
+        command.Parameters.AddWithValue("id", receiverId);
+        return await command.ExecuteScalarAsync(cancellation) is true;
+    }
+
+
+    internal Func<NpgsqlTransaction, Task> CommitUpload { get; set; } = tx => tx.CommitAsync();
+    internal Action<string, string>? DeliverReset { get; set; }
+
+    public async Task<int?> ResolveUploadAsync(string storedName)
+    {
+        // A pending INSERT holds ROW EXCLUSIVE until the outcome is final.
+        // Take the conflicting lock before the lookup in a fresh READ COMMITTED snapshot.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(timeout.Token);
+        await using var tx = await connection.BeginTransactionAsync(timeout.Token);
+        await using var barrier = new NpgsqlCommand("LOCK TABLE document_transfers IN SHARE MODE", connection, tx);
+        await barrier.ExecuteNonQueryAsync(timeout.Token);
+        await using var query = new NpgsqlCommand(
+            "SELECT id FROM document_transfers WHERE stored_file_name = @name", connection, tx);
+        query.Parameters.AddWithValue("name", storedName);
+        return await query.ExecuteScalarAsync(timeout.Token) as int?;
+    }
+
+    public bool IsSessionValid(string token)
+    {
+        return !string.IsNullOrWhiteSpace(token)
+            && sessionStore.TryGetSession(token, out _);
+    }
 
     // ==========================================
     // ACTION HANDLER
     // ==========================================
+
+    private readonly SemaphoreSlim recoveryGate = new(1, 1);
 
     public async Task<string> HandleAsync(
         string action,
@@ -63,17 +103,41 @@ public class ApiHandler
 
         if (action == "forgot_password_request")
         {
-            return await ForgotPasswordRequestAsync(data);
+            await recoveryGate.WaitAsync();
+            try
+            {
+                return await ForgotPasswordRequestAsync(data);
+            }
+            finally
+            {
+                recoveryGate.Release();
+            }
         }
 
         if (action == "forgot_password_verify")
         {
-            return VerifyResetCode(data);
+            await recoveryGate.WaitAsync();
+            try
+            {
+                return VerifyResetCode(data);
+            }
+            finally
+            {
+                recoveryGate.Release();
+            }
         }
 
         if (action == "forgot_password_reset")
         {
-            return await ForgotPasswordResetAsync(data);
+            await recoveryGate.WaitAsync();
+            try
+            {
+                return await ForgotPasswordResetAsync(data);
+            }
+            finally
+            {
+                recoveryGate.Release();
+            }
         }
 
         if (action == "get_users")
@@ -469,39 +533,7 @@ public class ApiHandler
                 };
 
 
-            // ==================================
-            // TEMPORARY DEVELOPMENT VERSION
-            // ==================================
-
-            // Пока Email ещё не подключён,
-            // код показываем в консоли Server.
-            Console.WriteLine();
-
-            Console.WriteLine(
-                "=================================="
-            );
-
-            Console.WriteLine(
-                "PASSWORD RESET CODE"
-            );
-
-            Console.WriteLine(
-                $"Email: {email}"
-            );
-
-            Console.WriteLine(
-                $"Code: {resetCode}"
-            );
-
-            Console.WriteLine(
-                "Code expires in 10 minutes."
-            );
-
-            Console.WriteLine(
-                "=================================="
-            );
-
-            Console.WriteLine();
+            DeliverReset?.Invoke(email, resetCode);
         }
 
 
@@ -909,7 +941,9 @@ public class ApiHandler
         string documentHash,
         string aesKey,
         string aesNonce,
-        string aesTag
+        string aesTag,
+        Action onCommitStarting,
+        CancellationToken cancellation
     )
     {
         if (!sessionStore.TryGetSession(
@@ -1197,8 +1231,21 @@ public class ApiHandler
             );
 
 
-            await transaction
-                .CommitAsync();
+            cancellation.ThrowIfCancellationRequested();
+            if (!IsSessionValid(sessionToken))
+                return """{"success":false,"status":401,"message":"Session expired"}""";
+
+            // A lost COMMIT acknowledgement cannot prove rollback.
+            onCommitStarting();
+            try
+            {
+                await CommitUpload(transaction);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Upload commit unconfirmed ({ex.GetType().Name}). Check storage against document_transfers.");
+                return """{"success":false,"status":503,"message":"Upload not confirmed. Check Sent before retrying."}""";
+            }
 
 
             return JsonSerializer.Serialize(
@@ -1732,11 +1779,14 @@ public class ApiHandler
         await connection.OpenAsync();
 
 
+        // Serialize status checks and the VERIFIED append for this transfer.
+        await using var transaction = await connection.BeginTransactionAsync();
         string selectSql = @"
             SELECT status, document_hash
             FROM document_transfers
             WHERE id = @transferId
-              AND receiver_id = @receiverId;
+              AND receiver_id = @receiverId
+            FOR UPDATE;
         ";
 
 
@@ -1748,7 +1798,8 @@ public class ApiHandler
             var selectCommand =
                 new NpgsqlCommand(
                     selectSql,
-                    connection
+                    connection,
+                    transaction
                 )
         )
         {
@@ -1802,11 +1853,6 @@ public class ApiHandler
             }
             """;
         }
-
-
-        await using var transaction =
-            await connection
-                .BeginTransactionAsync();
 
 
         try
@@ -2443,4 +2489,3 @@ public class DocumentDownloadResult
 
     public string AesTag { get; set; } = "";
 }
-

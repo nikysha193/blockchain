@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
+
 namespace ClientCSharp.Auth;
 
 public class LoginTicketStore
 {
-    private readonly Dictionary<string, LoginTicket> tickets =
-        new Dictionary<string, LoginTicket>();
+    private readonly ConcurrentDictionary<string, LoginTicket> tickets =
+        new ConcurrentDictionary<string, LoginTicket>();
 
 
     public string CreateTicket(
@@ -38,17 +40,13 @@ public class LoginTicketStore
         out LoginTicket loginTicket
     )
     {
-        if (tickets.TryGetValue(
+        if (tickets.TryRemove(
                 ticket,
                 out LoginTicket? savedTicket
             ))
         {
             loginTicket = savedTicket;
-
-
-            // Ticket одноразовый.
-            // После использования удаляем его.
-            tickets.Remove(ticket);
+            // Ticket is consumed atomically by TryRemove.
 
 
             return true;

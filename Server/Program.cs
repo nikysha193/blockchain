@@ -20,4 +20,10 @@ var tcpServer =
 
 // Запускаем TCP Server.
 // Он постоянно ждёт подключения Client.
-await tcpServer.StartAsync();
+using var shutdown = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    shutdown.Cancel();
+};
+await tcpServer.StartAsync(shutdown.Token);

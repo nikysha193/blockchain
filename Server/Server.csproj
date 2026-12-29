@@ -4,7 +4,7 @@
     <TargetFramework>net9.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>1.6.0</Version>
+    <Version>1.7.0-beta.2</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -13,4 +13,8 @@
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tests" />
+    <Compile Include="../Shared/FrameConnection.cs" Link="Network/FrameConnection.cs" />
+  </ItemGroup>
 </Project>

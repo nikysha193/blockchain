@@ -19,14 +19,25 @@ public class DownloadTicketStore
     // CREATE DOWNLOAD TICKET
     // ==========================================
 
-    public string CreateTicket(
+    private readonly object creationLock = new();
+
+    public string CreateTicket(byte[] fileBytes, string fileName)
+    {
+        lock (creationLock)
+        {
+            CleanupExpiredTickets();
+            if (tickets.Count >= 256 || tickets.Values.Sum(x => x.FileBytes.LongLength) + fileBytes.LongLength > 128L * 1024 * 1024)
+                throw new InvalidOperationException("Download queue full");
+            return StoreCopy(fileBytes, fileName);
+        }
+    }
+
+    private string StoreCopy(
         byte[] fileBytes,
         string fileName
     )
     {
-        // Сначала удаляем старые
-        // просроченные Ticket.
-        CleanupExpiredTickets();
+
 
 
         // Создаём случайный уникальный Ticket.

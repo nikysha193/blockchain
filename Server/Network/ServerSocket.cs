@@ -2,1254 +2,264 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using SecureDocuments.Network;
 using Server.Api;
+using Server.Security;
 
 namespace Server.Network;
 
 public class ServerSocket
 {
-    private const int Port = 6000;
-
-    // Максимальный размер одного encrypted-документа:
-    // 100 MB.
-    private const int MaxFileSize =
-        100 * 1024 * 1024;
-
-    // При записи файла не создаём огромный byte[].
-    // Получаем файл небольшими частями по 64 KB.
-    private const int FileBufferSize =
-        64 * 1024;
-
-
-    private readonly Socket serverSocket;
-
+    private const int MaxConcurrentClients = 50;
+    private readonly SemaphoreSlim clientSlots = new(MaxConcurrentClients, MaxConcurrentClients);
+    private readonly SemaphoreSlim passwordSlots = new(2, 2);
+    private readonly Socket listener = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
     private readonly ApiHandler apiHandler;
-
     private readonly string documentsDirectory;
+    private readonly TimeSpan deadline;
+    internal ApiHandler Handler => apiHandler;
+    internal int Port => ((IPEndPoint)listener.LocalEndPoint!).Port;
 
+    public ServerSocket(string connectionString)
+        : this(connectionString, GetDocumentsDirectory(), new ServerKeyProtector(), 6000, FrameConnection.Deadline) { }
 
-    public ServerSocket(
-        string connectionString
-    )
+    internal ServerSocket(string connectionString, string directory, ServerKeyProtector protector,
+        int port, TimeSpan deadline)
     {
-        // ApiHandler выполняет:
-        //
-        // Login
-        // Register
-        // Forgot Password
-        // get_users
-        // сохранение metadata документа.
-        apiHandler =
-            new ApiHandler(
-                connectionString
-            );
-
-
-        // Папка, где Server хранит
-        // ТОЛЬКО encrypted-файлы.
-        documentsDirectory =
-            GetDocumentsDirectory();
-
-
-        // Если папки ещё нет,
-        // создаём её автоматически.
-        Directory.CreateDirectory(
-            documentsDirectory
-        );
-
-
-        // Создаём наш собственный TCP Socket.
-        serverSocket =
-            new Socket(
-                AddressFamily.InterNetwork,
-                SocketType.Stream,
-                ProtocolType.Tcp
-            );
-
-
-        // Server принимает подключения
-        // на порту 6000.
-        var socketEndPoint =
-            new IPEndPoint(
-                IPAddress.Any,
-                Port
-            );
-
-
-        // Привязываем Socket к порту.
-        serverSocket.Bind(
-            socketEndPoint
-        );
-
-
-        // Начинаем ждать подключения Client.
-        serverSocket.Listen();
+        apiHandler = new ApiHandler(connectionString, protector);
+        documentsDirectory = directory;
+        this.deadline = deadline;
+        Directory.CreateDirectory(directory);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, port));
+        listener.Listen(MaxConcurrentClients);
     }
 
-
-    // ==========================================
-    // START SERVER
-    // ==========================================
-
-    public async Task StartAsync()
+    public async Task StartAsync(CancellationToken stopping = default)
     {
-        while (true)
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        try
         {
-            // Ждём подключения Client.
-            Socket clientSocket =
-                await serverSocket.AcceptAsync();
+            while (true)
+            {
+                await clientSlots.WaitAsync(stopping);
+                Socket socket;
+                try
+                {
+                    socket = await listener.AcceptAsync(stopping);
+                }
+                catch (SocketException error)
+                {
+                    clientSlots.Release();
+                    Console.Error.WriteLine($"Accept failed: {error.SocketErrorCode}");
+                    await Task.Delay(250, stopping);
+                    continue;
+                }
+                catch
+                {
+                    clientSlots.Release();
+                    throw;
+                }
 
-
-            // Пока обрабатываем Client по одному.
-            //
-            // Для школьного проекта этого достаточно,
-            // а позже при необходимости можно
-            // добавить параллельную обработку.
-            await HandleClientAsync(
-                clientSocket
-            );
+                // Never cancel scheduling: the worker owns the socket and the slot.
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+                        lifetime.CancelAfter(deadline);
+                        using var stream = new NetworkStream(socket);
+                        await HandleAsync(new FrameConnection(stream, lifetime.Token), lifetime.Token);
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or EndOfStreamException or SocketException) { }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"Client failed: {ex.GetType().Name}");
+                    }
+                    finally
+                    {
+                        socket.Dispose();
+                        clientSlots.Release();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        finally
+        {
+            listener.Dispose();
+            shutdown.Cancel();
+            // Drain active handlers, including file cleanup and pending commits.
+            for (int i = 0; i < MaxConcurrentClients; i++) await clientSlots.WaitAsync();
         }
     }
 
+    private static string Error(int status, string message) =>
+        JsonSerializer.Serialize(new { success = false, status, message });
 
-    // ==========================================
-    // HANDLE CLIENT
-    // ==========================================
-
-    private async Task HandleClientAsync(
-        Socket clientSocket
-    )
+    private async Task HandleAsync(FrameConnection wire, CancellationToken token)
     {
-        using (clientSocket)
+        string response;
+        bool downloadStarted = false;
+        try
         {
+            using var document = JsonDocument.Parse(await wire.ReadJsonAsync());
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("action", out var field) || field.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException();
+
+            string action = field.GetString()!;
+            if (action == "send_document")
+                response = await UploadAsync(wire, root, token);
+            else if (action == "download_document")
+            {
+                await DownloadAsync(wire, root, () => downloadStarted = true);
+                return;
+            }
+            else if (action is "login" or "register" or "forgot_password_reset")
+            {
+                await passwordSlots.WaitAsync(token);
+                try { response = await apiHandler.HandleAsync(action, root); }
+                finally { passwordSlots.Release(); }
+            }
+            else response = await apiHandler.HandleAsync(action, root);
+        }
+        catch (Exception ex) when (!downloadStarted && ex is JsonException or InvalidDataException
+            or DecoderFallbackException or KeyNotFoundException or FormatException or InvalidOperationException)
+        {
+            response = Error(400, "Invalid request");
+        }
+        catch (Exception ex) when (!downloadStarted && ex is not (OperationCanceledException or IOException or SocketException))
+        {
+            Console.Error.WriteLine($"Request failed: {ex.GetType().Name}");
+            response = Error(500, "Server error");
+        }
+        await wire.WriteJsonAsync(response);
+    }
+
+    private static bool IsBase64(string value, int size)
+    {
+        Span<byte> buffer = stackalloc byte[32];
+        return value.Length == (size + 2) / 3 * 4 &&
+            Convert.TryFromBase64String(value, buffer, out int count) && count == size;
+    }
+
+    private static bool SafeName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.EndsWith('.') ||
+            name.EndsWith(' ') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            name.IndexOfAny(['/', '\\', ':']) >= 0 || name.Any(char.IsControl)) return false;
+
+        string stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
+        return stem is not ("CON" or "PRN" or "AUX" or "NUL") &&
+            !(stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) &&
+              "123456789¹²³".Contains(stem[3]));
+    }
+
+    private async Task<string> UploadAsync(FrameConnection wire, JsonElement data, CancellationToken token)
+    {
+        string Field(string key) => data.TryGetProperty(key, out var value) ? value.GetString() ?? "" : "";
+        string session = Field("sessionToken");
+        if (!apiHandler.IsSessionValid(session)) return Error(401, "Invalid session");
+
+        int receiver = data.GetProperty("receiverId").GetInt32();
+        long size = data.GetProperty("fileSize").GetInt64();
+        string name = Field("originalFileName");
+        string hash = Field("documentHash");
+        string key = Field("aesKey");
+        string nonce = Field("aesNonce");
+        string tag = Field("aesTag");
+        if (receiver <= 0 || size is <= 0 or > FrameConnection.UploadLimit || !SafeName(name) ||
+            hash.Length != 64 || !hash.All(Uri.IsHexDigit) ||
+            !IsBase64(key, 32) || !IsBase64(nonce, 12) || !IsBase64(tag, 16))
+            return Error(400, "Invalid document metadata");
+
+        if (!await apiHandler.CanSendToAsync(session, receiver, token))
+            return Error(404, "Receiver unavailable");
+
+        await wire.WriteJsonAsync(JsonSerializer.Serialize(new { success = true, status = 100, fileSize = size }));
+        int length = await wire.ReadLengthAsync(FrameConnection.UploadLimit);
+        if (length != size) return Error(400, "Inconsistent file size");
+
+        string stored = Guid.NewGuid().ToString("N") + ".enc";
+        string path = Path.Combine(documentsDirectory, stored);
+        bool owned = false;
+        bool committing = false;
+        try
+        {
+            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 65536, useAsync: true))
+            {
+                owned = true;
+                await wire.ReceiveFileAsync(file, length);
+            }
+            token.ThrowIfCancellationRequested();
+            var response = await apiHandler.CreateDocumentTransferAsync(session, receiver, name, stored,
+                size, hash, key, nonce, tag, () => committing = true, token);
+            if (!committing || JsonSerializer.Deserialize<JsonElement>(response).GetProperty("success").GetBoolean())
+                return response;
+
             try
             {
-                // ==================================
-                // FRAME 1:
-                // JSON COMMAND / METADATA
-                // ==================================
+                int? id = await apiHandler.ResolveUploadAsync(stored);
+                if (id.HasValue)
+                    return JsonSerializer.Serialize(new { success = true, status = 200, transferId = id, message = "Upload confirmed" });
 
-                string message =
-                    await ReceiveMessageAsync(
-                        clientSocket
-                    );
-
-
-                using JsonDocument document =
-                    JsonDocument.Parse(
-                        message
-                    );
-
-
-                JsonElement root =
-                    document.RootElement;
-
-
-                string action =
-                    GetStringProperty(
-                        root,
-                        "action"
-                    );
-
-
-                // ==================================
-                // SPECIAL BINARY COMMAND
-                // ==================================
-
-                // send_document отличается от
-                // login/register/get_users.
-                //
-                // После JSON metadata Client
-                // отправляет ещё один Frame:
-                //
-                // [4 bytes length]
-                // [encrypted file bytes]
-                if (action == "send_document")
-                {
-                    await HandleSendDocumentAsync(
-                        clientSocket,
-                        root
-                    );
-
-                    return;
-                }
-
-
-                if (action == "download_document")
-                {
-                    await HandleDownloadDocumentAsync(
-                        clientSocket,
-                        root
-                    );
-
-                    return;
-                }
-
-
-                // ==================================
-                // NORMAL JSON COMMAND
-                // ==================================
-
-                string response =
-                    await apiHandler.HandleAsync(
-                        action,
-                        root
-                    );
-
-
-                await SendMessageAsync(
-                    clientSocket,
-                    response
-                );
+                committing = false;
+                return Error(503, "Upload was rolled back");
             }
-
-            catch (JsonException)
+            catch (Exception ex)
             {
-                await TrySendErrorAsync(
-                    clientSocket,
-                    400,
-                    "Invalid JSON"
-                );
+                Console.Error.WriteLine($"Storage reconciliation pending: {ex.GetType().Name}");
+                return response;
             }
-
-            catch (InvalidDataException exception)
+        }
+        finally
+        {
+            // Once COMMIT starts, preserve the file even if the acknowledgement is lost.
+            if (owned && !committing)
             {
-                await TrySendErrorAsync(
-                    clientSocket,
-                    400,
-                    exception.Message
-                );
-            }
-
-            catch
-            {
-                await TrySendErrorAsync(
-                    clientSocket,
-                    500,
-                    "Server error"
-                );
+                try { File.Delete(path); }
+                catch (Exception ex) { Console.Error.WriteLine($"Upload cleanup failed: {ex.GetType().Name}"); }
             }
         }
     }
 
-
-    // ==========================================
-    // SEND DOCUMENT
-    // ==========================================
-
-    private async Task HandleSendDocumentAsync(
-        Socket clientSocket,
-        JsonElement data
-    )
+    private async Task DownloadAsync(FrameConnection wire, JsonElement data, Action beginResponse)
     {
-        // ======================================
-        // 1. READ METADATA
-        // ======================================
-
-        string sessionToken =
-            GetStringProperty(
-                data,
-                "sessionToken"
-            );
-
-
-        int receiverId =
-            GetInt32Property(
-                data,
-                "receiverId"
-            );
-
-
-        string originalFileName =
-            GetStringProperty(
-                data,
-                "originalFileName"
-            );
-
-
-        long originalFileSize =
-            GetInt64Property(
-                data,
-                "fileSize"
-            );
-
-
-        string documentHash =
-            GetStringProperty(
-                data,
-                "documentHash"
-            );
-
-
-        string aesKey =
-            GetStringProperty(
-                data,
-                "aesKey"
-            );
-
-
-        string aesNonce =
-            GetStringProperty(
-                data,
-                "aesNonce"
-            );
-
-
-        string aesTag =
-            GetStringProperty(
-                data,
-                "aesTag"
-            );
-
-
-        // Никогда не доверяем пути,
-        // который может прислать Client.
-        //
-        // Например:
-        // C:\Users\Sandro\secret.pdf
-        //
-        // превращаем просто в:
-        // secret.pdf
-        originalFileName =
-            Path.GetFileName(
-                originalFileName
-            );
-
-
-        // ======================================
-        // 2. BASIC METADATA VALIDATION
-        // ======================================
-
-        if (string.IsNullOrWhiteSpace(
-                sessionToken
-            ))
-        {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    401,
-                    "Session token is required"
-                )
-            );
-
-            return;
-        }
-
-
-        if (receiverId <= 0)
-        {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    400,
-                    "Receiver is required"
-                )
-            );
-
-            return;
-        }
-
-
-        if (string.IsNullOrWhiteSpace(
-                originalFileName
-            ))
-        {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    400,
-                    "File name is required"
-                )
-            );
-
-            return;
-        }
-
-
-        // В PostgreSQL:
-        // original_file_name VARCHAR(255).
-        if (originalFileName.Length > 255)
-        {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    400,
-                    "File name is too long"
-                )
-            );
-
-            return;
-        }
-
-
-        if (originalFileSize <= 0 ||
-            originalFileSize > MaxFileSize)
-        {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    400,
-                    "Invalid file size"
-                )
-            );
-
-            return;
-        }
-
-
-        if (string.IsNullOrWhiteSpace(
-                documentHash
-            ) ||
-            string.IsNullOrWhiteSpace(
-                aesKey
-            ) ||
-            string.IsNullOrWhiteSpace(
-                aesNonce
-            ) ||
-            string.IsNullOrWhiteSpace(
-                aesTag
-            ))
-        {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    400,
-                    "Encryption metadata is incomplete"
-                )
-            );
-
-            return;
-        }
-
-
-        // ======================================
-        // 3. READ BINARY FRAME LENGTH
-        // ======================================
-
-        int encryptedFileLength =
-            await ReceiveFrameLengthAsync(
-                clientSocket
-            );
-
-
-        if (encryptedFileLength <= 0 ||
-            encryptedFileLength > MaxFileSize)
-        {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    400,
-                    "Invalid encrypted file size"
-                )
-            );
-
-            return;
-        }
-
-
-        // ======================================
-        // 4. CREATE SAFE SERVER FILE NAME
-        // ======================================
-
-        // Реальное имя пользователя
-        // НЕ используется как имя файла.
-        //
-        // Например:
-        // contract.pdf
-        //
-        // на Server становится:
-        // 0f37ab...c91.enc
-        string storedFileName =
-            Guid.NewGuid()
-                .ToString("N")
-            + ".enc";
-
-
-        string fullFilePath =
-            Path.Combine(
-                documentsDirectory,
-                storedFileName
-            );
-
-
-        bool fileCreated =
-            false;
-
-
-        try
-        {
-            // ==================================
-            // 5. RECEIVE ENCRYPTED FILE
-            // ==================================
-
-            await ReceiveFileAsync(
-                clientSocket,
-                fullFilePath,
-                encryptedFileLength
-            );
-
-
-            fileCreated =
-                true;
-
-
-            // ==================================
-            // 6. SAVE METADATA IN POSTGRESQL
-            // ==================================
-
-            string response =
-                await apiHandler
-                    .CreateDocumentTransferAsync(
-                        sessionToken,
-                        receiverId,
-                        originalFileName,
-                        storedFileName,
-                        originalFileSize,
-                        documentHash,
-                        aesKey,
-                        aesNonce,
-                        aesTag
-                    );
-
-
-            // Если PostgreSQL / validation
-            // отказали, encrypted-файл
-            // тоже нельзя оставлять на диске.
-            bool success =
-                ResponseIsSuccessful(
-                    response
-                );
-
-
-            if (!success)
-            {
-                DeleteFileIfExists(
-                    fullFilePath
-                );
-
-                fileCreated =
-                    false;
-            }
-
-
-            // ==================================
-            // 7. FINAL RESPONSE
-            // ==================================
-
-            await SendMessageAsync(
-                clientSocket,
-                response
-            );
-        }
-
-        catch
-        {
-            // Если ошибка произошла после
-            // создания файла, удаляем
-            // незавершённый файл.
-            if (fileCreated ||
-                File.Exists(fullFilePath))
-            {
-                DeleteFileIfExists(
-                    fullFilePath
-                );
-            }
-
-
-            throw;
-        }
-    }
-
-
-
-    // ==========================================
-    // DOWNLOAD DOCUMENT
-    // ==========================================
-
-    private async Task HandleDownloadDocumentAsync(
-        Socket clientSocket,
-        JsonElement data
-    )
-    {
-        string sessionToken =
-            GetStringProperty(
-                data,
-                "sessionToken"
-            );
-
-
-        int transferId =
-            GetInt32Property(
-                data,
-                "transferId"
-            );
-
-
-        DocumentDownloadResult result =
-            await apiHandler
-                .GetDocumentDownloadAsync(
-                    sessionToken,
-                    transferId
-                );
-
-
+        string session = data.GetProperty("sessionToken").GetString() ?? "";
+        int id = data.GetProperty("transferId").GetInt32();
+        var result = await apiHandler.GetDocumentDownloadAsync(session, id);
         if (!result.Success)
         {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    result.Status,
-                    result.Message
-                )
-            );
-
+            await wire.WriteJsonAsync(Error(result.Status, result.Message));
             return;
         }
 
-
-        // stored_file_name был создан самим Server,
-        // но всё равно убираем любой возможный путь.
-        string safeStoredFileName =
-            Path.GetFileName(
-                result.StoredFileName
-            );
-
-
-        string fullFilePath =
-            Path.Combine(
-                documentsDirectory,
-                safeStoredFileName
-            );
-
-
-        if (!File.Exists(
-                fullFilePath
-            ))
+        string path = Path.Combine(documentsDirectory, Path.GetFileName(result.StoredFileName));
+        if (!File.Exists(path))
         {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    404,
-                    "Encrypted file not found"
-                )
-            );
-
+            await wire.WriteJsonAsync(Error(404, "Encrypted file not found"));
+            return;
+        }
+        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
+        if (file.Length is <= 0 or > FrameConnection.DownloadLimit || file.Length != result.FileSize)
+        {
+            await wire.WriteJsonAsync(Error(500, "Invalid stored file size"));
             return;
         }
 
-
-        var fileInfo =
-            new FileInfo(
-                fullFilePath
-            );
-
-
-        if (fileInfo.Length <= 0 ||
-            fileInfo.Length > MaxFileSize ||
-            fileInfo.Length > int.MaxValue)
+        beginResponse();
+        await wire.WriteJsonAsync(JsonSerializer.Serialize(new
         {
-            await SendMessageAsync(
-                clientSocket,
-                CreateErrorResponse(
-                    500,
-                    "Stored file size is invalid"
-                )
-            );
-
-            return;
-        }
-
-
-        // FRAME 1:
-        // metadata + AES data.
-        string metadataResponse =
-            JsonSerializer.Serialize(
-                new
-                {
-                    success = true,
-                    status = 200,
-                    message = "Document ready",
-                    transferId =
-                        result.TransferId,
-                    originalFileName =
-                        result.OriginalFileName,
-                    fileSize =
-                        result.FileSize,
-                    documentHash =
-                        result.DocumentHash,
-                    aesKey =
-                        result.AesKey,
-                    aesNonce =
-                        result.AesNonce,
-                    aesTag =
-                        result.AesTag
-                }
-            );
-
-
-        await SendMessageAsync(
-            clientSocket,
-            metadataResponse
-        );
-
-
-        // FRAME 2:
-        // encrypted bytes.
-        await SendLengthAsync(
-            clientSocket,
-            (int)fileInfo.Length
-        );
-
-
-        await SendFileAsync(
-            clientSocket,
-            fullFilePath
-        );
-
-
-        // После успешной передачи encrypted bytes
-        // меняем Sent -> Downloaded.
-        try
-        {
-            await apiHandler
-                .MarkDocumentDownloadedAsync(
-                    sessionToken,
-                    transferId
-                );
-        }
-        catch
-        {
-            // Сам файл уже успешно передан.
-            // Ошибка status не должна ломать download.
-        }
+            success = true, status = 200, message = "Document ready",
+            transferId = id, originalFileName = result.OriginalFileName, fileSize = result.FileSize,
+            documentHash = result.DocumentHash, aesKey = result.AesKey,
+            aesNonce = result.AesNonce, aesTag = result.AesTag
+        }));
+        await wire.SendFileAsync(file, (int)file.Length);
+        await apiHandler.MarkDocumentDownloadedAsync(session, id);
     }
-
-
-    // ==========================================
-    // SEND FILE
-    // ==========================================
-
-    private static async Task SendFileAsync(
-        Socket socket,
-        string filePath
-    )
-    {
-        await using var fileStream =
-            new FileStream(
-                filePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                FileBufferSize,
-                useAsync: true
-            );
-
-
-        byte[] buffer =
-            new byte[FileBufferSize];
-
-
-        while (true)
-        {
-            int read =
-                await fileStream.ReadAsync(
-                    buffer.AsMemory(
-                        0,
-                        buffer.Length
-                    )
-                );
-
-
-            if (read == 0)
-            {
-                break;
-            }
-
-
-            await SendAllAsync(
-                socket,
-                buffer,
-                read
-            );
-        }
-    }
-
-
-    // ==========================================
-    // SEND TEXT FRAME
-    // ==========================================
-
-    private static async Task SendMessageAsync(
-        Socket socket,
-        string message
-    )
-    {
-        // Text -> UTF-8 bytes.
-        byte[] messageBytes =
-            Encoding.UTF8.GetBytes(
-                message
-            );
-
-
-        // Наш Frame:
-        //
-        // [4 bytes length]
-        // [message bytes]
-        await SendLengthAsync(
-            socket,
-            messageBytes.Length
-        );
-
-
-        await SendAllAsync(
-            socket,
-            messageBytes
-        );
-    }
-
-
-    // ==========================================
-    // RECEIVE TEXT FRAME
-    // ==========================================
-
-    private static async Task<string> ReceiveMessageAsync(
-        Socket socket
-    )
-    {
-        int messageLength =
-            await ReceiveFrameLengthAsync(
-                socket
-            );
-
-
-        // JSON-команды у нас маленькие.
-        //
-        // Не разрешаем Client объявить,
-        // например, JSON размером 500 MB.
-        const int maxJsonSize =
-            1024 * 1024;
-
-
-        if (messageLength <= 0 ||
-            messageLength > maxJsonSize)
-        {
-            throw new InvalidDataException(
-                "Invalid message size"
-            );
-        }
-
-
-        byte[] messageBytes =
-            new byte[messageLength];
-
-
-        await ReceiveExactAsync(
-            socket,
-            messageBytes
-        );
-
-
-        return Encoding.UTF8.GetString(
-            messageBytes
-        );
-    }
-
-
-    // ==========================================
-    // RECEIVE BINARY FILE FRAME
-    // ==========================================
-
-    private static async Task ReceiveFileAsync(
-        Socket socket,
-        string filePath,
-        int fileLength
-    )
-    {
-        await using var fileStream =
-            new FileStream(
-                filePath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                FileBufferSize,
-                useAsync: true
-            );
-
-
-        byte[] buffer =
-            new byte[FileBufferSize];
-
-
-        int remainingBytes =
-            fileLength;
-
-
-        while (remainingBytes > 0)
-        {
-            int bytesToReceive =
-                Math.Min(
-                    buffer.Length,
-                    remainingBytes
-                );
-
-
-            int received =
-                await socket.ReceiveAsync(
-                    buffer.AsMemory(
-                        0,
-                        bytesToReceive
-                    ),
-                    SocketFlags.None
-                );
-
-
-            if (received == 0)
-            {
-                throw new SocketException(
-                    (int)SocketError.ConnectionReset
-                );
-            }
-
-
-            await fileStream.WriteAsync(
-                buffer.AsMemory(
-                    0,
-                    received
-                )
-            );
-
-
-            remainingBytes -=
-                received;
-        }
-
-
-        await fileStream.FlushAsync();
-    }
-
-
-    // ==========================================
-    // FRAME LENGTH
-    // ==========================================
-
-    private static async Task<int> ReceiveFrameLengthAsync(
-        Socket socket
-    )
-    {
-        byte[] lengthBytes =
-            new byte[4];
-
-
-        await ReceiveExactAsync(
-            socket,
-            lengthBytes
-        );
-
-
-        // Мы передаём длину
-        // в Network / Big Endian порядке.
-        if (BitConverter.IsLittleEndian)
-        {
-            Array.Reverse(
-                lengthBytes
-            );
-        }
-
-
-        return BitConverter.ToInt32(
-            lengthBytes,
-            0
-        );
-    }
-
-
-    private static async Task SendLengthAsync(
-        Socket socket,
-        int length
-    )
-    {
-        byte[] lengthBytes =
-            BitConverter.GetBytes(
-                length
-            );
-
-
-        if (BitConverter.IsLittleEndian)
-        {
-            Array.Reverse(
-                lengthBytes
-            );
-        }
-
-
-        await SendAllAsync(
-            socket,
-            lengthBytes
-        );
-    }
-
-
-    // ==========================================
-    // SEND ALL BYTES
-    // ==========================================
-
-    private static async Task SendAllAsync(
-        Socket socket,
-        byte[] data
-    )
-    {
-        await SendAllAsync(
-            socket,
-            data,
-            data.Length
-        );
-    }
-
-
-    private static async Task SendAllAsync(
-        Socket socket,
-        byte[] data,
-        int count
-    )
-    {
-        int totalSent =
-            0;
-
-
-        while (totalSent < count)
-        {
-            int sent =
-                await socket.SendAsync(
-                    data.AsMemory(
-                        totalSent,
-                        count - totalSent
-                    ),
-                    SocketFlags.None
-                );
-
-
-            if (sent == 0)
-            {
-                throw new SocketException(
-                    (int)SocketError.ConnectionReset
-                );
-            }
-
-
-            totalSent +=
-                sent;
-        }
-    }
-
-
-    // ==========================================
-    // RECEIVE EXACT BYTES
-    // ==========================================
-
-    private static async Task ReceiveExactAsync(
-        Socket socket,
-        byte[] buffer
-    )
-    {
-        int totalReceived =
-            0;
-
-
-        while (totalReceived <
-               buffer.Length)
-        {
-            int received =
-                await socket.ReceiveAsync(
-                    buffer.AsMemory(
-                        totalReceived
-                    ),
-                    SocketFlags.None
-                );
-
-
-            if (received == 0)
-            {
-                throw new SocketException(
-                    (int)SocketError.ConnectionReset
-                );
-            }
-
-
-            totalReceived +=
-                received;
-        }
-    }
-
-
-    // ==========================================
-    // JSON PROPERTY HELPERS
-    // ==========================================
-
-    private static string GetStringProperty(
-        JsonElement data,
-        string propertyName
-    )
-    {
-        if (data.TryGetProperty(
-                propertyName,
-                out JsonElement property
-            ))
-        {
-            return property.GetString()
-                ?? "";
-        }
-
-
-        return "";
-    }
-
-
-    private static int GetInt32Property(
-        JsonElement data,
-        string propertyName
-    )
-    {
-        if (data.TryGetProperty(
-                propertyName,
-                out JsonElement property
-            ) &&
-            property.TryGetInt32(
-                out int value
-            ))
-        {
-            return value;
-        }
-
-
-        return 0;
-    }
-
-
-    private static long GetInt64Property(
-        JsonElement data,
-        string propertyName
-    )
-    {
-        if (data.TryGetProperty(
-                propertyName,
-                out JsonElement property
-            ) &&
-            property.TryGetInt64(
-                out long value
-            ))
-        {
-            return value;
-        }
-
-
-        return 0;
-    }
-
-
-    // ==========================================
-    // RESPONSE HELPERS
-    // ==========================================
-
-    private static string CreateErrorResponse(
-        int status,
-        string message
-    )
-    {
-        return JsonSerializer.Serialize(
-            new
-            {
-                success = false,
-                status = status,
-                message = message
-            }
-        );
-    }
-
-
-    private static bool ResponseIsSuccessful(
-        string response
-    )
-    {
-        try
-        {
-            using JsonDocument document =
-                JsonDocument.Parse(
-                    response
-                );
-
-
-            JsonElement root =
-                document.RootElement;
-
-
-            return
-                root.TryGetProperty(
-                    "success",
-                    out JsonElement successProperty
-                )
-                &&
-                successProperty.ValueKind ==
-                    JsonValueKind.True;
-        }
-
-        catch
-        {
-            return false;
-        }
-    }
-
-
-    private static async Task TrySendErrorAsync(
-        Socket socket,
-        int status,
-        string message
-    )
-    {
-        try
-        {
-            await SendMessageAsync(
-                socket,
-                CreateErrorResponse(
-                    status,
-                    message
-                )
-            );
-        }
-
-        catch
-        {
-            // Connection уже закрыто.
-        }
-    }
-
-
-    // ==========================================
-    // FILE HELPERS
-    // ==========================================
-
-    private static void DeleteFileIfExists(
-        string filePath
-    )
-    {
-        try
-        {
-            if (File.Exists(
-                    filePath
-                ))
-            {
-                File.Delete(
-                    filePath
-                );
-            }
-        }
-
-        catch
-        {
-            // Cleanup не должен скрыть
-            // основную ошибку.
-        }
-    }
-
 
     private static string GetDocumentsDirectory()
     {
