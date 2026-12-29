@@ -1,212 +1,66 @@
-using System.Collections.Concurrent;
+using System.Security.Cryptography;
 
 namespace ClientCSharp.Auth;
 
-public class DownloadTicketStore
+public sealed record DownloadTicketData(byte[] FileBytes, string FileName, string Owner, string Session, DateTimeOffset Until);
+
+public sealed class DownloadTicketStore : IDisposable
 {
-    private static readonly TimeSpan TicketLifetime =
-        TimeSpan.FromMinutes(5);
+    private readonly Dictionary<string, DownloadTicketData> tickets = new();
+    private readonly Timer cleanup;
 
-
-    private readonly ConcurrentDictionary<
-        string,
-        DownloadTicketData
-    > tickets =
-        new();
-
-
-    // ==========================================
-    // CREATE DOWNLOAD TICKET
-    // ==========================================
-
-    private readonly object creationLock = new();
-
-    public string CreateTicket(byte[] fileBytes, string fileName)
+    public DownloadTicketStore()
     {
-        lock (creationLock)
+        cleanup = new Timer(_ => Sweep(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    }
+
+    public string CreateTicket(byte[] fileBytes, string fileName, string owner, string session)
+    {
+        lock (tickets)
         {
-            CleanupExpiredTickets();
-            if (tickets.Count >= 256 || tickets.Values.Sum(x => x.FileBytes.LongLength) + fileBytes.LongLength > 128L * 1024 * 1024)
-                throw new InvalidOperationException("Download queue full");
-            return StoreCopy(fileBytes, fileName);
+            Sweep();
+            if (string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(session) || tickets.Count >= 256 ||
+                tickets.Values.Sum(x => x.FileBytes.LongLength) + fileBytes.LongLength > 128L * 1024 * 1024 ||
+                tickets.Values.Count(x => x.Owner == owner) >= 10)
+                throw new InvalidOperationException("Download queue full or invalid owner");
+            string id = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            tickets.Add(id, new(fileBytes.ToArray(), Path.GetFileName(fileName), owner, session, DateTimeOffset.UtcNow.AddMinutes(5)));
+            return id;
         }
     }
 
-    private string StoreCopy(
-        byte[] fileBytes,
-        string fileName
-    )
+    public bool TryTakeTicket(string id, string owner, string session, out DownloadTicketData file)
     {
-
-
-
-        // Создаём случайный уникальный Ticket.
-        string token =
-            Guid.NewGuid()
-                .ToString("N");
-
-
-        // Не разрешаем использовать
-        // путь внутри имени файла.
-        string safeFileName =
-            Path.GetFileName(
-                fileName
-            );
-
-
-        if (string.IsNullOrWhiteSpace(
-                safeFileName
-            ))
+        lock (tickets)
         {
-            safeFileName =
-                "document.bin";
+            Sweep();
+            file = null!;
+            if (!tickets.TryGetValue(id, out var item) || item.Owner != owner || item.Session != session) return false;
+            tickets.Remove(id);
+            file = item;
+            return true;
         }
-
-
-        // Создаём отдельную копию
-        // расшифрованного файла.
-        byte[] storedBytes =
-            fileBytes.ToArray();
-
-
-        // Сохраняем:
-        //
-        // Ticket -> File.
-        tickets[token] =
-            new DownloadTicketData
-            {
-                FileBytes =
-                    storedBytes,
-
-                FileName =
-                    safeFileName,
-
-                ContentType =
-                    "application/octet-stream",
-
-                ExpiresAt =
-                    DateTimeOffset.UtcNow
-                        .Add(
-                            TicketLifetime
-                        )
-            };
-
-
-        return token;
     }
 
-
-    // ==========================================
-    // USE DOWNLOAD TICKET
-    // ==========================================
-
-    public bool TryTakeTicket(
-        string token,
-        out DownloadTicketData ticket
-    )
+    private void Sweep()
     {
-        ticket =
-            new DownloadTicketData();
-
-
-        if (string.IsNullOrWhiteSpace(
-                token
-            ))
+        lock (tickets)
         {
-            return false;
-        }
-
-
-        // TryRemove:
-        //
-        // одновременно находим Ticket
-        // и удаляем его.
-        //
-        // Поэтому Ticket одноразовый.
-        if (!tickets.TryRemove(
-                token,
-                out DownloadTicketData? savedTicket
-            ))
-        {
-            return false;
-        }
-
-
-        // Проверяем 5 минут.
-        if (DateTimeOffset.UtcNow >
-            savedTicket.ExpiresAt)
-        {
-            Array.Clear(
-                savedTicket.FileBytes,
-                0,
-                savedTicket.FileBytes.Length
-            );
-
-
-            return false;
-        }
-
-
-        ticket =
-            savedTicket;
-
-
-        return true;
-    }
-
-
-    // ==========================================
-    // DELETE EXPIRED TICKETS
-    // ==========================================
-
-    private void CleanupExpiredTickets()
-    {
-        DateTimeOffset now =
-            DateTimeOffset.UtcNow;
-
-
-        foreach (var item in tickets)
-        {
-            if (now <=
-                item.Value.ExpiresAt)
+            foreach (var item in tickets.Where(x => x.Value.Until <= DateTimeOffset.UtcNow).ToArray())
             {
-                continue;
-            }
-
-
-            if (tickets.TryRemove(
-                    item.Key,
-                    out DownloadTicketData? expiredTicket
-                ))
-            {
-                Array.Clear(
-                    expiredTicket.FileBytes,
-                    0,
-                    expiredTicket.FileBytes.Length
-                );
+                Array.Clear(item.Value.FileBytes);
+                tickets.Remove(item.Key);
             }
         }
     }
-}
 
-
-// ==========================================
-// DOWNLOAD DATA
-// ==========================================
-
-public class DownloadTicketData
-{
-    public byte[] FileBytes { get; set; } =
-        Array.Empty<byte>();
-
-
-    public string FileName { get; set; } =
-        "";
-
-
-    public string ContentType { get; set; } =
-        "application/octet-stream";
-
-
-    public DateTimeOffset ExpiresAt { get; set; }
+    public void Dispose()
+    {
+        cleanup.Dispose();
+        lock (tickets)
+        {
+            foreach (var item in tickets.Values) Array.Clear(item.FileBytes);
+            tickets.Clear();
+        }
+    }
 }

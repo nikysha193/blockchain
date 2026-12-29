@@ -80,9 +80,10 @@
 
                         <i></i>
 
-                        <a href="/auth/logout">
-                            Log out
-                        </a>
+                        <form method="post" action="/auth/logout">
+                            <AntiforgeryToken />
+                            <button type="submit">Log out</button>
+                        </form>
 
                     </div>
                 }
@@ -1464,7 +1465,7 @@
             ))
         {
             NavigationManager.NavigateTo(
-                "/auth/logout",
+                "/login",
                 forceLoad: true
             );
 

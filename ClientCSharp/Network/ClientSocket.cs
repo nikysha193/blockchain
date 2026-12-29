@@ -26,8 +26,25 @@ public class ClientSocket
         using var stream = new NetworkStream(socket);
         using var tls = await Transport.ClientAsync(stream, Transport.Pin(), deadline.Token);
         var connection = new FrameConnection(tls, deadline.Token);
-        await connection.WriteJsonAsync(json);
+        await connection.WriteJsonAsync(Stamp(json));
         return await receive(connection);
+    }
+
+    internal static string Stamp(string json)
+    {
+        // Preserve caller-provided IDs for explicit retries.
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(json) is System.Text.Json.Nodes.JsonObject request &&
+                request.ContainsKey("sessionToken"))
+            {
+                request["requestId"] ??= Guid.NewGuid();
+                request["timestamp"] ??= DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                return request.ToJsonString();
+            }
+        }
+        catch (JsonException) { }
+        return json;
     }
 
     public Task<string> SendAsync(string message, CancellationToken cancellationToken = default) =>

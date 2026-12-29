@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 
 <html lang="en">
 
@@ -53,6 +53,13 @@
 
     <!-- JavaScript самого Blazor -->
     <!-- Это НЕ наш JavaScript и удалять его нельзя -->
+    <script>
+        window.submitLoginTicket = ticket => {
+            const form = document.getElementById("ticket-form");
+            form.elements.ticket.value = ticket;
+            form.submit();
+        };
+    </script>
     <script src="_framework/blazor.web.js"></script>
 
 </body>

@@ -14,8 +14,7 @@ public class ApiHandler
     private readonly string connectionString;
 
     // Хранилище активных Session Token.
-    private readonly SessionStore sessionStore =
-        new SessionStore();
+    internal readonly SessionStore sessionStore;
 
     private readonly ServerKeyProtector keyProtector;
 
@@ -38,12 +37,14 @@ public class ApiHandler
     public ApiHandler(string connectionString, ServerKeyProtector? protector = null)
     {
         this.connectionString = connectionString;
+        sessionStore = new SessionStore(connectionString);
         keyProtector = protector ?? new ServerKeyProtector();
     }
 
     public async Task<bool> CanSendToAsync(string token, int receiverId, CancellationToken cancellation)
     {
-        if (!sessionStore.TryGetSession(token, out var sender) || sender.UserId == receiverId)
+        var sender = await sessionStore.FindAsync(token);
+        if (sender == null || sender.UserId == receiverId)
             return false;
 
         await using var connection = new NpgsqlConnection(connectionString);
@@ -74,11 +75,6 @@ public class ApiHandler
         return await query.ExecuteScalarAsync(timeout.Token) as int?;
     }
 
-    public bool IsSessionValid(string token)
-    {
-        return !string.IsNullOrWhiteSpace(token)
-            && sessionStore.TryGetSession(token, out _);
-    }
 
     // ==========================================
     // ACTION HANDLER
@@ -91,6 +87,19 @@ public class ApiHandler
         JsonElement data
     )
     {
+        if (action is "session" or "logout")
+        {
+            string token = data.GetProperty("sessionToken").GetString() ?? "";
+            if (action == "logout")
+            {
+                await sessionStore.RevokeAsync(token);
+                return """{"success":true,"status":200}""";
+            }
+            var session = await sessionStore.FindAsync(token);
+            return session == null ? """{"success":false,"status":401}""" :
+                JsonSerializer.Serialize(new { success = true, status = 200, userId = session.UserId });
+        }
+
         if (action == "login")
         {
             return await LoginAsync(data);
@@ -307,11 +316,10 @@ public class ApiHandler
         // и запоминает:
         //
         // Token -> UserId -> Username
-        string sessionToken =
-            sessionStore.CreateSession(
-                userId,
-                username
-            );
+        await reader.CloseAsync();
+        bool remember = data.TryGetProperty("rememberMe", out var flag) && flag.ValueKind == JsonValueKind.True;
+        var issued = await sessionStore.IssueAsync(connection, userId, passwordHash, remember);
+        if (!issued.HasValue) return """{"success":false,"status":401}""";
 
 
         // Возвращаем Client:
@@ -325,7 +333,7 @@ public class ApiHandler
                 success = true,
                 status = 200,
                 message = "Login successful",
-                sessionToken = sessionToken
+                sessionToken = issued.Value.Token, expires = issued.Value.Expires, userId
             }
         );
     }
@@ -777,9 +785,12 @@ public class ApiHandler
         // ======================================
 
         string sql = @"
-            UPDATE users
-            SET password_hash = @passwordHash
-            WHERE LOWER(email) = LOWER(@email);
+            WITH changed AS (
+                UPDATE users SET password_hash = @passwordHash
+                WHERE LOWER(email) = LOWER(@email) RETURNING id
+            ), revoked AS (
+                DELETE FROM user_sessions WHERE user_id IN (SELECT id FROM changed)
+            ) SELECT count(*) FROM changed;
         ";
 
 
@@ -802,8 +813,7 @@ public class ApiHandler
         );
 
 
-        int affectedRows =
-            await command.ExecuteNonQueryAsync();
+        int affectedRows = Convert.ToInt32(await command.ExecuteScalarAsync());
 
 
         if (affectedRows == 0)
@@ -860,10 +870,8 @@ public class ApiHandler
                 "sessionToken"
             );
 
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession currentSession
-            ))
+        var currentSession = await sessionStore.FindAsync(sessionToken);
+        if (currentSession == null)
         {
             return """
             {
@@ -946,10 +954,8 @@ public class ApiHandler
         CancellationToken cancellation
     )
     {
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession senderSession
-            ))
+        var senderSession = await sessionStore.FindAsync(sessionToken);
+        if (senderSession == null)
         {
             return """
             {
@@ -1232,7 +1238,7 @@ public class ApiHandler
 
 
             cancellation.ThrowIfCancellationRequested();
-            if (!IsSessionValid(sessionToken))
+            if (!await SessionStore.LockValidAsync(connection, transaction, sessionToken))
                 return """{"success":false,"status":401,"message":"Session expired"}""";
 
             // A lost COMMIT acknowledgement cannot prove rollback.
@@ -1297,10 +1303,8 @@ public class ApiHandler
             );
 
 
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession currentSession
-            ))
+        var currentSession = await sessionStore.FindAsync(sessionToken);
+        if (currentSession == null)
         {
             return """
             {
@@ -1418,10 +1422,8 @@ public class ApiHandler
             );
 
 
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession currentSession
-            ))
+        var currentSession = await sessionStore.FindAsync(sessionToken);
+        if (currentSession == null)
         {
             return """
             {
@@ -1534,10 +1536,8 @@ public class ApiHandler
             int transferId
         )
     {
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession currentSession
-            ))
+        var currentSession = await sessionStore.FindAsync(sessionToken);
+        if (currentSession == null)
         {
             return new DocumentDownloadResult
             {
@@ -1673,10 +1673,8 @@ public class ApiHandler
         int transferId
     )
     {
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession currentSession
-            ))
+        var currentSession = await sessionStore.FindAsync(sessionToken);
+        if (currentSession == null)
         {
             return;
         }
@@ -1744,10 +1742,8 @@ public class ApiHandler
             );
 
 
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession currentSession
-            ))
+        var currentSession = await sessionStore.FindAsync(sessionToken);
+        if (currentSession == null)
         {
             return """
             {
@@ -1781,6 +1777,8 @@ public class ApiHandler
 
         // Serialize status checks and the VERIFIED append for this transfer.
         await using var transaction = await connection.BeginTransactionAsync();
+        if (!await SessionStore.LockValidAsync(connection, transaction, sessionToken))
+            return """{"success":false,"status":401}""";
         string selectSql = @"
             SELECT status, document_hash
             FROM document_transfers
@@ -1948,10 +1946,8 @@ public class ApiHandler
             );
 
 
-        if (!sessionStore.TryGetSession(
-                sessionToken,
-                out UserSession currentSession
-            ))
+        var currentSession = await sessionStore.FindAsync(sessionToken);
+        if (currentSession == null)
         {
             return """
             {

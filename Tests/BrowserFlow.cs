@@ -70,6 +70,13 @@ internal sealed class BrowserFlow : IDisposable
                 (async()=>{let url=document.querySelector('.download').href;
                 let r=await fetch(url);return await r.text()==='browser-fixture' && (await fetch(url)).status===404})()
                 """, "download and single use", true);
+            await a.Go("/dashboard", ".account-toggle");
+            await a.Wait("(async()=> (await fetch('/auth/logout',{method:'POST'})).status===400)()", "logout CSRF", true);
+            await a.Eval("document.querySelector('.account-toggle').click()");
+            await a.Wait("document.querySelector('form[action=\"/auth/logout\"]')", "logout button");
+            await a.Eval("document.querySelector('form[action=\"/auth/logout\"] button').click()");
+            await a.Wait("location.pathname==='/login'", "logout redirect");
+            Console.WriteLine("PASS browser antiforgery and logout");
             Console.WriteLine("PASS Edge upload, inbox, verification and byte-identical one-time download");
         }
         finally

@@ -1,74 +1,38 @@
-using System.Collections.Concurrent;
+using System.Security.Cryptography;
 
 namespace ClientCSharp.Auth;
 
-public class LoginTicketStore
+public sealed class LoginTicketStore
 {
-    private readonly ConcurrentDictionary<string, LoginTicket> tickets =
-        new ConcurrentDictionary<string, LoginTicket>();
+    private readonly Dictionary<string, (LoginTicket Ticket, DateTimeOffset Until)> tickets = new();
 
-
-    public string CreateTicket(
-        string username,
-        bool rememberMe,
-        string language,
-        bool darkTheme,
-        string sessionToken
-    )
+    public string CreateTicket(string username, bool rememberMe, string language, bool darkTheme,
+        string sessionToken, DateTimeOffset expires, int userId)
     {
-        string ticket =
-            Guid.NewGuid().ToString("N");
-
-
-        tickets[ticket] =
-            new LoginTicket
-            {
-                Username = username,
-                RememberMe = rememberMe,
-                Language = language,
-                DarkTheme = darkTheme,
-                SessionToken = sessionToken
-            };
-
-
-        return ticket;
+        lock (tickets)
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var key in tickets.Where(t => t.Value.Until <= now).Select(t => t.Key).ToArray())
+                tickets.Remove(key);
+            if (tickets.Count >= 1024) throw new InvalidOperationException("Login queue full");
+            string id = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            tickets.Add(id, (new(username, rememberMe, language, darkTheme, sessionToken, expires, userId), now.AddMinutes(1)));
+            return id;
+        }
     }
 
-
-    public bool TryUseTicket(
-        string ticket,
-        out LoginTicket loginTicket
-    )
+    public bool TryUseTicket(string ticket, out LoginTicket result)
     {
-        if (tickets.TryRemove(
-                ticket,
-                out LoginTicket? savedTicket
-            ))
+        lock (tickets)
         {
-            loginTicket = savedTicket;
-            // Ticket is consumed atomically by TryRemove.
-
-
+            result = null!;
+            if (!tickets.Remove(ticket, out var item) || item.Until <= DateTimeOffset.UtcNow ||
+                item.Ticket.Expires <= DateTimeOffset.UtcNow) return false;
+            result = item.Ticket;
             return true;
         }
-
-
-        loginTicket = new LoginTicket();
-
-        return false;
     }
 }
 
-
-public class LoginTicket
-{
-    public string Username { get; set; } = "";
-
-    public bool RememberMe { get; set; }
-
-    public string Language { get; set; } = "en";
-
-    public bool DarkTheme { get; set; }
-
-    public string SessionToken { get; set; } = "";
-}
+public sealed record LoginTicket(string Username, bool RememberMe, string Language, bool DarkTheme,
+    string SessionToken, DateTimeOffset Expires, int UserId);

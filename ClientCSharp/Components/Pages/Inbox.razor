@@ -366,6 +366,7 @@
         };
 
 
+    private string owner = "";
     private string sessionToken =
         "";
 
@@ -404,6 +405,7 @@
         }
 
 
+        owner = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
         sessionToken =
             user.FindFirst(
                 "sessionToken"
@@ -415,7 +417,7 @@
             ))
         {
             NavigationManager.NavigateTo(
-                "/auth/logout",
+                "/login",
                 forceLoad: true
             );
 
@@ -693,7 +695,7 @@
             string downloadTicket =
                 DownloadTicketStore.CreateTicket(
                     decryptedBytes,
-                    metadata.OriginalFileName
+                    metadata.OriginalFileName, owner, sessionToken
                 );
 
 

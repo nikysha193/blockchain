@@ -1,5 +1,12 @@
 # TODO.md — рабочая очередь и тесты
 
+## v1.7.0-beta.4 · 29.12.2026
+
+По решению автора одна активная сессия хранится в PostgreSQL. Срок 30 минут, с «Запомнить меня» до 7 дней. Миграция 002_sessions.sql протестирована на отдельной базе. Сборки и Tests/Run.ps1 прошли, включая новый экземпляр хранилища, повторный вход, отзыв при выходе и сбросе пароля, чужой билет, повтор requestId, просроченное время, POST и antiforgery в Edge. Все проверки TLS и передачи повторены.
+
+Открытые вкладки требуют дополнительной проверки обновления состояния. Рабочая БД не мигрировала.
+
+
 ## v1.7.0-beta.3 · 29.12.2026
 
 Протокол всех команд переведён на SslStream с закреплением SHA-256 самоподписанного сертификата localhost. Скрипт Setup-Tls.ps1 и README.md описывают установку и смену. Порт доступен только локально. Сборки и Tests/Run.ps1 прошли, включая отказ открытого TCP, неверного отпечатка, имени и срока, запись байтов под TLS на синтетическом сообщении, проверку двух браузерных профилей и регрессии beta.2. Браузерный тест использует HTTP на loopback и отдельный тестовый сертификат для TCP. Личное хранилище сертификатов пользователя не настраивалось.
@@ -64,14 +71,14 @@ PASS — одноразовый билет, 60 параллельных запр
 
 ## 3. beta.4 — P1 sessions, authorization, replay, Web (отчёт стр. 5–6)
 
-- [ ] SES-01 replace GUID session token with cryptographic 32-byte random (RNG), safe encoding and hashed persistence if using DB; use immutable session identity and expiry, cleanup bounded. Login tickets RNG/TTL/cleanup also. Avoid logging/persisting raw tokens.
-- [ ] SES-02 policy agreement: proposed one active session per UserId, new login invalidates previous; concurrent login atomic. Choose and enforce idle/absolute expiry (example 30 min) + RememberMe. DB persistence with hashed tokens or explicit clean reauthentication on restart. Cookie and backend session must not diverge indefinitely. Tests for old token/restart/revoke.
+- [x] SES-01 replace GUID session token with cryptographic 32-byte random (RNG), safe encoding and hashed persistence if using DB; use immutable session identity and expiry, cleanup bounded. Login tickets RNG/TTL/cleanup also. Avoid logging/persisting raw tokens.
+- [x] SES-02 policy agreement: proposed one active session per UserId, new login invalidates previous; concurrent login atomic. Choose and enforce idle/absolute expiry (example 30 min) + RememberMe. DB persistence with hashed tokens or explicit clean reauthentication on restart. Cookie and backend session must not diverge indefinitely. Tests for old token/restart/revoke.
 - [ ] SES-03 add server logout action calling RemoveSession/revocation; revoke all sessions on password reset/change; /auth/logout move GET->POST with antiforgery, cookie SignOut, update Dashboard links/other pages; stale auth circuit gets consistent UI redirect. Logout backend first when possible; handle server unavailable without falsely claiming token invalidated.
-- [ ] SES-04 /auth/login one-time ticket via GET is existing bridge to cookie; expiration, no referrer/cache leakage, avoid session fixation/login CSRF (review ticket issuance/binding); unreachable/invalid ticket redirects correctly, not register loop. Secure/SameSite/HttpOnly/HTTPS settings appropriate to local dev and deployment. Review auth requirements for all routes/endpoints and Blazor circuit.
-- [ ] SES-05 DownloadTicket attach UserId+session; /download verify owner and current backend session before atomic consume; unauthorized caller must not invalidate owner's ticket. Enforce 5-min TTL/cleanup/per-user/global memory budget, no-store and safe content disposition; unrelated users/no cookie/wrong token blocked. Preserve endpoint CreateTicket/TryTakeTicket consistent signature in Inbox and Program.cs.
+- [x] SES-04 /auth/login one-time ticket via GET is existing bridge to cookie; expiration, no referrer/cache leakage, avoid session fixation/login CSRF (review ticket issuance/binding); unreachable/invalid ticket redirects correctly, not register loop. Secure/SameSite/HttpOnly/HTTPS settings appropriate to local dev and deployment. Review auth requirements for all routes/endpoints and Blazor circuit.
+- [x] SES-05 DownloadTicket attach UserId+session; /download verify owner and current backend session before atomic consume; unauthorized caller must not invalidate owner's ticket. Enforce 5-min TTL/cleanup/per-user/global memory budget, no-store and safe content disposition; unrelated users/no cookie/wrong token blocked. Preserve endpoint CreateTicket/TryTakeTicket consistent signature in Inbox and Program.cs.
 - [ ] SES-06 actions authorization everywhere (get_users/inbox/sent/history/send/download/mark_verified/delete/future account/settings); receiver/sender identity always from authenticated server token. No access via guessed transferId. Validate on read/write and handle race with revocation/delete.
-- [ ] SES-07 replay after TLS: authenticated requestId + timestamp validation (teacher example 30s skew); atomic cache/DB uniqueness/idempotency for state-changing operations, bound memory and cleanup. Retry with same requestId after response loss should return original result or safe conflict, not duplicate transfer/block. Replay of old timestamp or reused requestId rejected per policy; don't claim defense against stolen token if attacker can issue fresh IDs. TLS replay considerations, no early-data for mutations if relevant.
-- [ ] SES-08 test cookie/backend token lifecycle, duplicate login, password change/restart, logout CSRF, unauthorized download, replay and concurrency. Tag beta.4.
+- [x] SES-07 replay after TLS: authenticated requestId + timestamp validation (teacher example 30s skew); atomic cache/DB uniqueness/idempotency for state-changing operations, bound memory and cleanup. Retry with same requestId after response loss should return original result or safe conflict, not duplicate transfer/block. Replay of old timestamp or reused requestId rejected per policy; don't claim defense against stolen token if attacker can issue fresh IDs. TLS replay considerations, no early-data for mutations if relevant.
+- [x] SES-08 test cookie/backend token lifecycle, duplicate login, password change/restart, logout CSRF, unauthorized download, replay and concurrency. Tag beta.4.
 
 ## 4. beta.5 — P1 login & recovery security (отчёт стр. 4–6)
 

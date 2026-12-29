@@ -114,6 +114,18 @@ public class ServerSocket
                 throw new InvalidDataException();
 
             string action = field.GetString()!;
+            if (action is "send_document" or "mark_verified" or "download_document" or "delete_document" or "change_password" or "logout")
+            {
+                string session = root.TryGetProperty("sessionToken", out var credential) ? credential.GetString() ?? "" : "";
+                int status = await apiHandler.sessionStore.ReserveAsync(session,
+                    root.TryGetProperty("requestId", out var id) && id.TryGetGuid(out var guid) ? guid : Guid.Empty,
+                    root.TryGetProperty("timestamp", out var time) ? time.GetInt64() : 0, token);
+                if (status != 200)
+                {
+                    await wire.WriteJsonAsync(Error(status, "Session or request rejected"));
+                    return;
+                }
+            }
             if (action == "send_document")
                 response = await UploadAsync(wire, root, token);
             else if (action == "download_document")
@@ -165,7 +177,7 @@ public class ServerSocket
     {
         string Field(string key) => data.TryGetProperty(key, out var value) ? value.GetString() ?? "" : "";
         string session = Field("sessionToken");
-        if (!apiHandler.IsSessionValid(session)) return Error(401, "Invalid session");
+
 
         int receiver = data.GetProperty("receiverId").GetInt32();
         long size = data.GetProperty("fileSize").GetInt64();

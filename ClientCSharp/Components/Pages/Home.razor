@@ -1,4 +1,4 @@
-﻿@page "/"
+@page "/"
 @page "/login"
 
 @rendermode InteractiveServer
@@ -8,11 +8,18 @@
 @using ClientCSharp.Auth
 @using Microsoft.AspNetCore.Components.Authorization
 
+@inject Microsoft.JSInterop.IJSRuntime JS
+@using Microsoft.JSInterop
 @inject AppState AppState
 @inject LoginTicketStore LoginTicketStore
 @inject NavigationManager NavigationManager
 @inject AuthenticationStateProvider AuthenticationStateProvider
 
+
+<form method="post" action="/auth/login" id="ticket-form" hidden>
+    <AntiforgeryToken />
+    <input type="hidden" name="ticket" />
+</form>
 
 <PageTitle>Login</PageTitle>
 
@@ -590,7 +597,7 @@ if (!string.IsNullOrWhiteSpace(
             {
                 action = "login",
                 username = username,
-                password = password
+                password = password, rememberMe
             };
 
 
@@ -664,7 +671,7 @@ if (!string.IsNullOrWhiteSpace(
                         rememberMe,
                         currentLanguage,
                         darkTheme,
-                        data.SessionToken
+                        data.SessionToken, data.Expires, data.UserId
                     );
 
 
@@ -672,11 +679,7 @@ if (!string.IsNullOrWhiteSpace(
                 //
                 // Program.cs проверит Ticket
                 // и создаст Authentication Cookie.
-                NavigationManager.NavigateTo(
-                    "/auth/login?ticket=" +
-                    Uri.EscapeDataString(ticket),
-                    forceLoad: true
-                );
+                await JS.InvokeVoidAsync("submitLoginTicket", ticket);
 
 
                 return;
@@ -774,6 +777,8 @@ if (!string.IsNullOrWhiteSpace(
 
         public string Message { get; set; } = "";
 
+        public int UserId { get; set; }
+        public DateTimeOffset Expires { get; set; }
         public string SessionToken { get; set; } = "";
     }
 }

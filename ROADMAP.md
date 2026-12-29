@@ -1,5 +1,12 @@
 # ROADMAP.md — Secure Documents
 
+## v1.7.0-beta.4 · 29.12.2026
+
+По решению автора одна активная сессия хранится в PostgreSQL. Срок 30 минут, с «Запомнить меня» до 7 дней. Миграция 002_sessions.sql протестирована на отдельной базе. Сборки и Tests/Run.ps1 прошли, включая новый экземпляр хранилища, повторный вход, отзыв при выходе и сбросе пароля, чужой билет, повтор requestId, просроченное время, POST и antiforgery в Edge. Все проверки TLS и передачи повторены.
+
+Открытые вкладки требуют дополнительной проверки обновления состояния. Рабочая БД не мигрировала.
+
+
 ## v1.7.0-beta.3 · 29.12.2026
 
 Протокол всех команд переведён на SslStream с закреплением SHA-256 самоподписанного сертификата localhost. Скрипт Setup-Tls.ps1 и README.md описывают установку и смену. Порт доступен только локально. Сборки и Tests/Run.ps1 прошли, включая отказ открытого TCP, неверного отпечатка, имени и срока, запись байтов под TLS на синтетическом сообщении, проверку двух браузерных профилей и регрессии beta.2. Браузерный тест использует HTTP на loopback и отдельный тестовый сертификат для TCP. Личное хранилище сертификатов пользователя не настраивалось.
@@ -34,7 +41,7 @@
 | v1.7.0-beta.1 | Local AI document security analysis (Ollama/Qwen3) | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.2 | Server Concurrency & Stability | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.3 | Secure Transport | Проверено локально, подробности в начале файла. |
-| v1.7.0-beta.4 | Session Security | План |
+| v1.7.0-beta.4 | Session Security | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.5 | Authentication Security | План |
 | v1.7.0-beta.6 | Architecture Refactoring | План |
 | v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | План |
@@ -87,9 +94,9 @@
 
 **Решения из плана:** CSPRNG 32 bytes token, срок действия (в отчёте пример 30 минут; согласовать idle/absolute, RememberMe), отзыв при Logout, политика одного активного session на account (новый login отзывает предыдущий) предложена, не обязательная политика учителя. Предлагаемая persistence: DB sessions с хешами токенов, user ID, issued/expires/revoked, atomic single-session policy; либо явный re-login при restart. Подтвердить модель с автором перед реализацией, но не оставлять вечную cookie с мёртвым backend session.
 - [ ] LoginTicket TTL/cleanup/bounded; корректное one-time consume. Backend session validity по всем защищённым actions. Cookie security/expiry/Remember Me/SignalR auth state after revoke; stale cookie -> login и разумное сообщение.
-- [ ] logout command -> RemoveSession/revoke server-side -> SignOut cookie; HTTP POST + antiforgery; UI обновить все logout links. Password reset/change отзывает сессии.
-- [ ] DownloadTicket owner UserId + session, expiry atomic consume; посторонний/старый token не может скачать или испортить ticket владельца.
-- [ ] Replay после TLS: requestId уникален, UTC timestamp bounded skew (учитель предлагает 30s); atomic server-side dedup scoped to auth session/action, ограниченный TTL/store, idempotency для state-changing send/verify/delete, корректный retry при потерянном response. Timestamp alone недостаточно; украденный новый token не нейтрализуется nonce.
+- [x] logout command -> RemoveSession/revoke server-side -> SignOut cookie; HTTP POST + antiforgery; UI обновить все logout links. Password reset/change отзывает сессии.
+- [x] DownloadTicket owner UserId + session, expiry atomic consume; посторонний/старый token не может скачать или испортить ticket владельца.
+- [x] Replay после TLS: requestId уникален, UTC timestamp bounded skew (учитель предлагает 30s); atomic server-side dedup scoped to auth session/action, ограниченный TTL/store, idempotency для state-changing send/verify/delete, корректный retry при потерянном response. Timestamp alone недостаточно; украденный новый token не нейтрализуется nonce.
 - [ ] Тесты old/wrong/expired/revoked/restart/duplicate login, CSRF logout, cross-user tickets, duplicate requests, параллельные действия и регрессии. Commit/tag beta.4.
 
 ## 6. Этап 4 — beta.5: Authentication Security

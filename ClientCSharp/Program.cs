@@ -1,343 +1,123 @@
 using System.Security.Claims;
-
+using System.Text.Json;
 using ClientCSharp;
 using ClientCSharp.Auth;
 using ClientCSharp.Components;
-
+using ClientCSharp.Network;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Components.Authorization;
 
-
-// ==========================================
-// CREATE BUILDER
-// ==========================================
-
-var builder =
-    WebApplication.CreateBuilder(args);
-
-
-// ==========================================
-// BLAZOR
-// ==========================================
-
-// Подключаем Blazor
-// с интерактивными C# компонентами.
-builder.Services
-    .AddRazorComponents()
-    .AddInteractiveServerComponents();
-
-
-// ==========================================
-// APP STATE
-// ==========================================
-
-// Общее состояние языка и темы.
+var builder = WebApplication.CreateBuilder(args);
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddScoped<AppState>();
-
-
-// ==========================================
-// LOGIN TICKETS
-// ==========================================
-
-// Хранилище одноразовых Login Ticket.
 builder.Services.AddSingleton<LoginTicketStore>();
-
-
-// ==========================================
-// DOWNLOAD TICKETS
-// ==========================================
-
-// Хранилище одноразовых Download Ticket.
-//
-// После успешной расшифровки документа
-// Inbox временно сохраняет файл здесь,
-// а браузер получает его через /download.
 builder.Services.AddSingleton<DownloadTicketStore>();
-
-
-// ==========================================
-// COOKIE AUTHENTICATION
-// ==========================================
-
-builder.Services
-    .AddAuthentication(
-        CookieAuthenticationDefaults
-            .AuthenticationScheme
-    )
+builder.Services.AddAntiforgery();
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
-        // Имя нашей Cookie.
-        options.Cookie.Name =
-            "SecureDocumentsAuth";
-
-
-        // JavaScript не может
-        // читать authentication cookie.
-        options.Cookie.HttpOnly =
-            true;
-
-
-        // Максимальный срок Remember Me.
-        options.ExpireTimeSpan =
-            TimeSpan.FromDays(30);
-
-
-        // При использовании сайта
-        // срок Cookie может продлеваться.
-        options.SlidingExpiration =
-            true;
+        options.Cookie.Name = "SecureDocumentsAuth";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+        options.SlidingExpiration = false;
+        options.LoginPath = "/login";
+        options.Events.OnValidatePrincipal = async context =>
+        {
+            if (context.Request.Path == "/auth/logout") return;
+            string? session = context.Principal?.FindFirstValue("sessionToken");
+            string? id = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!await CheckSession(session, id))
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync();
+            }
+        };
     });
-
-
-// ==========================================
-// AUTHORIZATION
-// ==========================================
-
 builder.Services.AddAuthorization();
+builder.Services.AddCascadingAuthenticationState();
 
-builder.Services
-    .AddCascadingAuthenticationState();
-
-
-// ==========================================
-// BUILD APP
-// ==========================================
-
-var app =
-    builder.Build();
-
-
-// ==========================================
-// PRODUCTION ERROR HANDLING
-// ==========================================
-
+var app = builder.Build();
 if (!app.Environment.IsDevelopment())
 {
-    app.UseExceptionHandler(
-        "/Error",
-        createScopeForErrors: true
-    );
-
-
+    app.UseExceptionHandler("/Error", createScopeForErrors: true);
     app.UseHsts();
 }
-
-
-// ==========================================
-// HTTPS
-// ==========================================
-
 app.UseHttpsRedirection();
-
-
-// ==========================================
-// AUTHENTICATION
-// ==========================================
-
-// Читаем Cookie пользователя.
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    if (context.Request.Path.StartsWithSegments("/auth") || context.Request.Path == "/download")
+        context.Response.Headers.CacheControl = "no-store";
+    await next();
+});
 app.UseAuthentication();
-
-
-// Проверяем права доступа.
 app.UseAuthorization();
-
-
-// ==========================================
-// DOWNLOAD DECRYPTED DOCUMENT
-// ==========================================
-
-app.MapGet(
-    "/download",
-    (
-        string ticket,
-        DownloadTicketStore downloadTicketStore
-    ) =>
-    {
-        // Ищем одноразовый Download Ticket.
-        //
-        // Если он существует,
-        // TryTakeTicket сразу его удалит.
-        //
-        // Поэтому один Ticket
-        // нельзя использовать второй раз.
-        if (!downloadTicketStore.TryTakeTicket(
-                ticket,
-                out DownloadTicketData download
-            ))
-        {
-            return Results.NotFound(
-                "Download link is invalid or expired."
-            );
-        }
-
-
-        // Возвращаем браузеру
-        // уже расшифрованные bytes файла.
-        //
-        // Браузер скачает файл
-        // под его оригинальным именем.
-        return Results.File(
-            download.FileBytes,
-            download.ContentType,
-            download.FileName
-        );
-    }
-)
-.RequireAuthorization();
-
-
-// ==========================================
-// ANTIFORGERY
-// ==========================================
-
 app.UseAntiforgery();
-
-
-// ==========================================
-// STATIC FILES
-// ==========================================
-
 app.MapStaticAssets();
 
+app.MapGet("/download", (HttpContext context, string ticket, DownloadTicketStore store) =>
+{
+    string? token = context.User.FindFirstValue("sessionToken");
+    string? owner = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (owner == null || token == null || !store.TryTakeTicket(ticket, owner, token, out var file))
+        return Results.NotFound();
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    return Results.File(file.FileBytes, "application/octet-stream", file.FileName);
+}).RequireAuthorization();
 
-// ==========================================
-// CREATE LOGIN COOKIE
-// ==========================================
+app.MapPost("/auth/login", async (HttpContext context, IAntiforgery antiforgery, LoginTicketStore tickets) =>
+{
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var form = await context.Request.ReadFormAsync();
+    if (!tickets.TryUseTicket(form["ticket"].ToString(), out var ticket) ||
+        !await CheckSession(ticket.SessionToken, ticket.UserId.ToString()))
+        return Results.Redirect("/login");
 
-app.MapGet(
-    "/auth/login",
-    async (
-        HttpContext httpContext,
-        string ticket,
-        LoginTicketStore ticketStore
-    ) =>
+    var identity = new ClaimsIdentity(new Claim[]
     {
-        // Получаем одноразовый Login Ticket.
-        if (!ticketStore.TryUseTicket(
-                ticket,
-                out LoginTicket loginTicket
-            ))
-        {
-            return Results.Redirect(
-                "/dashboard"
-            );
-        }
-
-
-        // ======================================
-        // COOKIE CLAIMS
-        // ======================================
-
-        var claims =
-            new List<Claim>
-            {
-                // Username.
-                new Claim(
-                    ClaimTypes.Name,
-                    loginTicket.Username
-                ),
-
-
-                // Language.
-                new Claim(
-                    "language",
-                    loginTicket.Language
-                ),
-
-
-                // Theme.
-                new Claim(
-                    "darkTheme",
-                    loginTicket.DarkTheme
-                        .ToString()
-                ),
-
-
-                // Наш TCP Session Token.
-                new Claim(
-                    "sessionToken",
-                    loginTicket.SessionToken
-                )
-            };
-
-
-        var identity =
-            new ClaimsIdentity(
-                claims,
-                CookieAuthenticationDefaults
-                    .AuthenticationScheme
-            );
-
-
-        var principal =
-            new ClaimsPrincipal(
-                identity
-            );
-
-
-        // ======================================
-        // CREATE COOKIE
-        // ======================================
-
-        await httpContext.SignInAsync(
-            CookieAuthenticationDefaults
-                .AuthenticationScheme,
-
-            principal,
-
-            new AuthenticationProperties
-            {
-                IsPersistent =
-                    loginTicket.RememberMe
-            }
-        );
-
-
-        // После создания Cookie
-        // возвращаем пользователя
-        // на главную страницу.
-        return Results.Redirect(
-            "/"
-        );
-    }
-);
-
-
-// ==========================================
-// BLAZOR ROUTES
-// ==========================================
-
-app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
-
-
-// ==========================================
-// LOGOUT
-// ==========================================
-
-app.MapGet(
-    "/auth/logout",
-    async (
-        HttpContext context
-    ) =>
+        new(ClaimTypes.Name, ticket.Username),
+        new(ClaimTypes.NameIdentifier, ticket.UserId.ToString()),
+        new("language", ticket.Language),
+        new("darkTheme", ticket.DarkTheme.ToString()),
+        new("sessionToken", ticket.SessionToken)
+    }, CookieAuthenticationDefaults.AuthenticationScheme);
+    await context.SignInAsync(new ClaimsPrincipal(identity), new AuthenticationProperties
     {
-        // Удаляем Authentication Cookie.
-        await context.SignOutAsync(
-            CookieAuthenticationDefaults
-                .AuthenticationScheme
-        );
+        IsPersistent = ticket.RememberMe, ExpiresUtc = ticket.Expires, AllowRefresh = false
+    });
+    return Results.Redirect("/dashboard");
+});
 
+app.MapPost("/auth/logout", async (HttpContext context, IAntiforgery antiforgery) =>
+{
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var token = context.User.FindFirstValue("sessionToken");
+    bool revoked = token == null || await CheckSession(token, null, "logout");
+    await context.SignOutAsync();
+    return revoked ? Results.Redirect("/login") : Results.Text("Signed out locally. Server revocation could not be confirmed.");
+});
 
-        return Results.Redirect(
-            "/login"
-        );
-    }
-);
-
-
-// ==========================================
-// START CLIENT APP
-// ==========================================
-
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
+
+static async Task<bool> CheckSession(string? sessionToken, string? owner, string action = "session")
+{
+    if (string.IsNullOrWhiteSpace(sessionToken)) return false;
+    try
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var reply = await new ClientSocket().SendAsync(JsonSerializer.Serialize(new { action, sessionToken }), timeout.Token);
+        using var doc = JsonDocument.Parse(reply);
+        return doc.RootElement.GetProperty("success").GetBoolean() &&
+            (owner == null || doc.RootElement.GetProperty("userId").GetInt32().ToString() == owner);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Session check failed: {ex.GetType().Name}");
+        return false;
+    }
+}

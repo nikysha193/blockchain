@@ -21,7 +21,7 @@ static void Check(bool ok, string scenario)
 static JsonElement Parse(string json) => JsonSerializer.Deserialize<JsonElement>(json);
 static int Status(string json) => Parse(json).GetProperty("status").GetInt32();
 var tickets = new LoginTicketStore();
-var ticket = tickets.CreateTicket("test", false, "en", false, Guid.NewGuid().ToString());
+var ticket = tickets.CreateTicket("test", false, "en", false, Guid.NewGuid().ToString(), DateTimeOffset.UtcNow.AddMinutes(2), 1);
 int consumed = 0;
 Parallel.For(0, 100, i => { if (tickets.TryUseTicket(ticket, out _)) Interlocked.Increment(ref consumed); });
 Check(consumed == 1, "single-use ticket");
@@ -45,6 +45,12 @@ await using var schema = new NpgsqlCommand("""
         document_hash text, action varchar(30), previous_hash text, block_hash text UNIQUE, created_at timestamp DEFAULT now());
     """, db);
 await schema.ExecuteNonQueryAsync();
+string migrations = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../Server/Migrations"));
+foreach (string path in Directory.GetFiles(migrations, "*.sql").Order())
+{
+    await using var migration = new NpgsqlCommand(await File.ReadAllTextAsync(path), db);
+    await migration.ExecuteNonQueryAsync();
+}
 
 var directory = Directory.CreateTempSubdirectory("sd-files-");
 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(180));
@@ -139,11 +145,12 @@ try
         Check(Status(await client.SendDocumentAsync(Metadata(sender, name), source, plain.Length)) == 400 &&
             source.Position == 0, "unsafe name");
 
-    byte[] metadata = Encoding.UTF8.GetBytes(Metadata(sender));
+    byte[] RawMetadata() => Encoding.UTF8.GetBytes(ClientSocket.Stamp(Metadata(sender)));
     foreach (int size in new[] { plain.Length - 1, plain.Length })
     {
         using var tcp = await Connect();
         var stream = tcp;
+        byte[] metadata = RawMetadata();
         await Write(stream, metadata.Length, metadata);
         Check(await ReadStatus(stream) == 100, "upload ready");
         await Write(stream, size, size == plain.Length ? encrypted.EncryptedBytes[..70000] : []);
@@ -178,6 +185,7 @@ try
     using (var lost = await Connect())
     {
         var stream = lost;
+        byte[] metadata = RawMetadata();
         await Write(stream, metadata.Length, metadata);
         Check(await ReadStatus(stream) == 100, "ready before disconnect");
         await Write(stream, plain.Length, encrypted.EncryptedBytes);
@@ -205,12 +213,28 @@ try
     server.Handler.CommitUpload = commit;
     string? reset = null;
     server.Handler.DeliverReset = (_, code) => reset = code;
-    await Account("charlie");
+    var charlie = await Account("charlie");
     string email = "charlie@example.invalid";
     await Send(new { action = "forgot_password_request", email });
     var resetRequest = new { action = "forgot_password_reset", email, code = reset, newPassword = Guid.NewGuid().ToString("N") };
     var attempts = await Task.WhenAll(Send(resetRequest), Send(resetRequest));
     Check(reset != null && attempts.Count(x => Status(x) == 200) == 1, "reset code consumed once");
+    Check(Status(await Send(new { action = "session", sessionToken = charlie })) == 401, "reset revokes session");
+    using var downloads = new DownloadTicketStore();
+    var link = downloads.CreateTicket(plain, "file.bin", "1", sender);
+    Check(!downloads.TryTakeTicket(link, "2", receiver, out _) && !downloads.TryTakeTicket(link, "1", receiver, out _) &&
+        downloads.TryTakeTicket(link, "1", sender, out _) && !downloads.TryTakeTicket(link, "1", sender, out _), "download ticket ownership");
+    var retry = new { action = "mark_verified", sessionToken = receiver, transferId, requestId = Guid.NewGuid(),
+        timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+    Check(Status(await Send(retry)) == 200 && Status(await Send(retry)) == 409 &&
+        Status(await Send(retry with { timestamp = retry.timestamp - 120 })) == 400, "replay and expired request");
+    var newToken = Parse(await Send(new { action = "login", username = "alpha", password, rememberMe = true }))
+        .GetProperty("sessionToken").GetString()!;
+    Check(Status(await Send(new { action = "session", sessionToken = sender })) == 401 &&
+        await new Server.Auth.SessionStore(settings.ConnectionString).FindAsync(newToken) != null,
+        "one durable session after store restart");
+    Check(Status(await Send(new { action = "logout", sessionToken = newToken })) == 200 &&
+        Status(await Send(new { action = "session", sessionToken = newToken })) == 401, "logout revocation");
     await BrowserFlow.Run(server.Port, password, stop.Token);
 }
 finally
