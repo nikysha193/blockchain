@@ -1,5 +1,12 @@
 # ROADMAP.md — Secure Documents
 
+## v1.7.0-beta.5 · 29.12.2026
+
+Проверены границы BCrypt, дубликаты, пять ошибок и восстановление входа через пять минут, повторная выдача кода через минуту, три общие попытки, истечение через десять минут, одноразовость и смена пароля. Доставка проверена через тестовый обработчик. Добавлены режимы локального почтового каталога и SMTP с STARTTLS. Сборки и полный предыдущий набор Tests/Run.ps1 прошли.
+
+Ограничители действуют в одном процессе. Доставка до внешнего ящика ещё не проверена.
+
+
 ## v1.7.0-beta.4 · 29.12.2026
 
 По решению автора одна активная сессия хранится в PostgreSQL. Срок 30 минут, с «Запомнить меня» до 7 дней. Миграция 002_sessions.sql протестирована на отдельной базе. Сборки и Tests/Run.ps1 прошли, включая новый экземпляр хранилища, повторный вход, отзыв при выходе и сбросе пароля, чужой билет, повтор requestId, просроченное время, POST и antiforgery в Edge. Все проверки TLS и передачи повторены.
@@ -42,7 +49,7 @@
 | v1.7.0-beta.2 | Server Concurrency & Stability | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.3 | Secure Transport | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.4 | Session Security | Проверено локально, подробности в начале файла. |
-| v1.7.0-beta.5 | Authentication Security | План |
+| v1.7.0-beta.5 | Authentication Security | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.6 | Architecture Refactoring | План |
 | v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | План |
 | v1.7.0-beta.8 | AI Integration | План |
@@ -102,9 +109,9 @@
 ## 6. Этап 4 — beta.5: Authentication Security
 
 **Предложенная политика (проверить удобство и безопасность):** 5 неудачных login -> блокировка 5 мин, 429; 3 неверных попытки восстановления -> код уничтожается (в одном месте отчёта 5, security review 3, выбрали 3), TTL 10 минут. CSPRNG уже есть; FixedTimeEquals для безопасного сравнения в reset. Серверная min password 8 — прежний предложенный минимум; разумно выбрать более длинный пароль по актуальным рекомендациям и согласовать с UX, не допустить BCrypt 72-byte truncation/огромных запросов; согласовать все формы.
-- [ ] Rate limit/account+source, fairness/неограниченные словари, атомарность, TTL/cooldown, дешёвый отказ до BCrypt, не создавать DoS через lockout; избегать enumeration по ответам/таймингу.
-- [ ] Recovery issuance cooldown/attempt cap, код защищён на хранении, без plaintext logs; consume one-time atomically, revoke sessions после смены пароля, корректная проверка email uniqueness/case. В dev временный безопасный механизм тестового mail provider, не печатать код в production. Настоящая отправка email в beta.9.
-- [ ] Проверить registration/reset/login с неверными входами, lock expiry, code retry/expired/use twice, concurrent reset/reissue, после reset старый password/token не работают; приоритет безопасности над косметикой. Commit/tag beta.5.
+- [x] Rate limit/account+source, fairness/неограниченные словари, атомарность, TTL/cooldown, дешёвый отказ до BCrypt, не создавать DoS через lockout; избегать enumeration по ответам/таймингу.
+- [x] Recovery issuance cooldown/attempt cap, код защищён на хранении, без plaintext logs; consume one-time atomically, revoke sessions после смены пароля, корректная проверка email uniqueness/case. В dev временный безопасный механизм тестового mail provider, не печатать код в production. Настоящая отправка email в beta.9.
+- [x] Проверить registration/reset/login с неверными входами, lock expiry, code retry/expired/use twice, concurrent reset/reissue, после reset старый password/token не работают; приоритет безопасности над косметикой. Commit/tag beta.5.
 
 ## 7. Этап 5 — beta.6: Architecture Refactoring
 

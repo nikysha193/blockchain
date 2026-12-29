@@ -212,7 +212,7 @@ try
         "lost COMMIT acknowledgement resolved against PostgreSQL");
     server.Handler.CommitUpload = commit;
     string? reset = null;
-    server.Handler.DeliverReset = (_, code) => reset = code;
+    server.Handler.recovery.Deliver = (_, code) => { reset = code; return Task.CompletedTask; };
     var charlie = await Account("charlie");
     string email = "charlie@example.invalid";
     await Send(new { action = "forgot_password_request", email });
@@ -235,6 +235,7 @@ try
         "one durable session after store restart");
     Check(Status(await Send(new { action = "logout", sessionToken = newToken })) == 200 &&
         Status(await Send(new { action = "session", sessionToken = newToken })) == 401, "logout revocation");
+    await AuthChecks.Run(settings.ConnectionString, password);
     await BrowserFlow.Run(server.Port, password, stop.Token);
 }
 finally

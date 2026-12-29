@@ -1,5 +1,12 @@
 # TODO.md — рабочая очередь и тесты
 
+## v1.7.0-beta.5 · 29.12.2026
+
+Проверены границы BCrypt, дубликаты, пять ошибок и восстановление входа через пять минут, повторная выдача кода через минуту, три общие попытки, истечение через десять минут, одноразовость и смена пароля. Доставка проверена через тестовый обработчик. Добавлены режимы локального почтового каталога и SMTP с STARTTLS. Сборки и полный предыдущий набор Tests/Run.ps1 прошли.
+
+Ограничители действуют в одном процессе. Доставка до внешнего ящика ещё не проверена.
+
+
 ## v1.7.0-beta.4 · 29.12.2026
 
 По решению автора одна активная сессия хранится в PostgreSQL. Срок 30 минут, с «Запомнить меня» до 7 дней. Миграция 002_sessions.sql протестирована на отдельной базе. Сборки и Tests/Run.ps1 прошли, включая новый экземпляр хранилища, повторный вход, отзыв при выходе и сбросе пароля, чужой билет, повтор requestId, просроченное время, POST и antiforgery в Edge. Все проверки TLS и передачи повторены.
@@ -83,11 +90,11 @@ PASS — одноразовый билет, 60 параллельных запр
 ## 4. beta.5 — P1 login & recovery security (отчёт стр. 4–6)
 
 - [ ] AUTH-01 LoginAsync: atomic rate limit/backoff/temporary lock, proposed 5 failures/5 minutes, JSON status 429. Limit by normalized identity/source appropriately, bounded cleanup, distributed/persistent consideration depending deployment. Avoid exposing registered user and soft account-lock DoS; validate before expensive BCrypt.
-- [ ] AUTH-02 reset request: cryptographic unpredictable six-digit code already generated; 10-min expiration, issuance cooldown/rate limit, neutral response about existence, don't log real email/code in production. Safe dev mail sink if email not configured.
-- [ ] AUTH-03 VerifyResetCode and ForgotPasswordResetAsync share atomic 3 wrong attempts per code (security report recommends 3, summary says 5; choose 3), FixedTimeEquals on comparable fixed-length representation, expiry and single use, race between reissue/verify/reset. Store code protected (e.g. keyed hash for short code) with TTL and attempts. Do not release success to two simultaneous resets. Current gate only protects single process.
-- [ ] AUTH-04 registration and reset server-side validation; earlier agreed suggested 8 chars minimum (baseline reset 6 / register missing). Review appropriate min length, BCrypt byte limit and maximum input size, support password manager paste, clear error. Prevent duplicate/case ambiguity of usernames/emails, align client validation and DB constraints; safely migrate existing accounts and do not reveal identities. BCrypt work factor/security config review; don't hash with raw SHA-256.
-- [ ] AUTH-05 revoke sessions after successful password reset/change; email delivery stage beta.9; test failures, attempt limits/cooldown/expired code/used code/mismatch, concurrency, neutral response, old password/token denied.
-- [ ] AUTH-06 test SQL params and error redaction; test with synthetic users only. Tag beta.5.
+- [x] AUTH-02 reset request: cryptographic unpredictable six-digit code already generated; 10-min expiration, issuance cooldown/rate limit, neutral response about existence, don't log real email/code in production. Safe dev mail sink if email not configured.
+- [x] AUTH-03 VerifyResetCode and ForgotPasswordResetAsync share atomic 3 wrong attempts per code (security report recommends 3, summary says 5; choose 3), FixedTimeEquals on comparable fixed-length representation, expiry and single use, race between reissue/verify/reset. Store code protected (e.g. keyed hash for short code) with TTL and attempts. Do not release success to two simultaneous resets. Current gate only protects single process.
+- [x] AUTH-04 registration and reset server-side validation; earlier agreed suggested 8 chars minimum (baseline reset 6 / register missing). Review appropriate min length, BCrypt byte limit and maximum input size, support password manager paste, clear error. Prevent duplicate/case ambiguity of usernames/emails, align client validation and DB constraints; safely migrate existing accounts and do not reveal identities. BCrypt work factor/security config review; don't hash with raw SHA-256.
+- [x] AUTH-05 revoke sessions after successful password reset/change; email delivery stage beta.9; test failures, attempt limits/cooldown/expired code/used code/mismatch, concurrency, neutral response, old password/token denied.
+- [x] AUTH-06 test SQL params and error redaction; test with synthetic users only. Tag beta.5.
 
 ## 5. beta.6 — P1 architecture / code quality
 

@@ -1,0 +1,62 @@
+using Npgsql;
+
+namespace Server.Api;
+
+internal sealed record StoredUser(int Id, string Name, string Email, string Hash);
+
+internal sealed class UserRepository(string connectionString)
+{
+    public async Task<NpgsqlConnection> OpenAsync()
+    {
+        var connection = new NpgsqlConnection(connectionString);
+        try { await connection.OpenAsync(); return connection; }
+        catch { await connection.DisposeAsync(); throw; }
+    }
+
+    public async Task CreateAsync(string name, string email, string hash)
+    {
+        await using var db = await OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "INSERT INTO users(username,email,password_hash) VALUES(@name,@email,@hash)", db);
+        command.Parameters.AddWithValue("name", name);
+        command.Parameters.AddWithValue("email", email);
+        command.Parameters.AddWithValue("hash", hash);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public Task<StoredUser?> ByNameAsync(string name) =>
+        FindAsync("SELECT id, username, email, password_hash FROM users WHERE lower(username)=lower(@value)", name);
+    public Task<StoredUser?> ByEmailAsync(string email) =>
+        FindAsync("SELECT id, username, email, password_hash FROM users WHERE lower(email)=lower(@value)", email);
+    public Task<StoredUser?> ByIdAsync(int id) =>
+        FindAsync("SELECT id, username, email, password_hash FROM users WHERE id=@value", id);
+
+    private async Task<StoredUser?> FindAsync(string sql, object value)
+    {
+        await using var db = await OpenAsync();
+        await using var query = new NpgsqlCommand(sql, db);
+        query.Parameters.AddWithValue("value", value);
+        await using var reader = await query.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return null;
+        var user = new StoredUser(reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetString(3));
+        if (await reader.ReadAsync()) throw new InvalidDataException("Ambiguous identity");
+        return user;
+    }
+
+    public async Task<bool> ReplacePasswordAsync(int userId, string oldHash, string newHash)
+    {
+        await using var db = await OpenAsync();
+        await using var update = new NpgsqlCommand("""
+            WITH changed AS (
+                UPDATE users SET password_hash=@replacement
+                WHERE id=@user AND password_hash=@expected RETURNING id
+            ), revoked AS (
+                DELETE FROM user_sessions WHERE user_id IN (SELECT id FROM changed)
+            ) SELECT EXISTS(SELECT FROM changed)
+            """, db);
+        update.Parameters.AddWithValue("replacement", newHash);
+        update.Parameters.AddWithValue("expected", oldHash);
+        update.Parameters.AddWithValue("user", userId);
+        return await update.ExecuteScalarAsync() is true;
+    }
+}

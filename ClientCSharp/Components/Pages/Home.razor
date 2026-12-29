@@ -667,7 +667,7 @@ if (!string.IsNullOrWhiteSpace(
                 // Session Token
                 string ticket =
                     LoginTicketStore.CreateTicket(
-                        username,
+                        data.Username,
                         rememberMe,
                         currentLanguage,
                         darkTheme,
@@ -690,6 +690,15 @@ if (!string.IsNullOrWhiteSpace(
             // WRONG USERNAME / PASSWORD
             // ======================================
 
+            else if (data?.Status == 429)
+            {
+                message = currentLanguage switch
+                {
+                    "ru" => "Слишком много попыток. Повторите через 5 минут.",
+                    "he" => "יותר מדי ניסיונות. נסו שוב בעוד 5 דקות.",
+                    _ => "Too many attempts. Try again in 5 minutes."
+                };
+            }
             else if (data?.Status == 401)
             {
                 if (currentLanguage == "ru")
@@ -777,6 +786,7 @@ if (!string.IsNullOrWhiteSpace(
 
         public string Message { get; set; } = "";
 
+        public string Username { get; set; } = "";
         public int UserId { get; set; }
         public DateTimeOffset Expires { get; set; }
         public string SessionToken { get; set; } = "";

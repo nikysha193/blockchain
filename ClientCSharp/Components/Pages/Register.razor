@@ -1,3 +1,4 @@
+@using System.Text
 @page "/register"
 @rendermode InteractiveServer
 
@@ -450,6 +451,17 @@
     {
         // Сначала проверяем,
         // совпадают ли Password и Confirm Password.
+        if (string.IsNullOrWhiteSpace(password) || password.EnumerateRunes().Count() < 8 ||
+            System.Text.Encoding.UTF8.GetByteCount(password) > 72 || password.Contains('\0'))
+        {
+            message = currentLanguage switch
+            {
+                "ru" => "Пароль должен содержать от 8 символов и не более 72 байт UTF-8.",
+                "he" => "הסיסמה חייבת לכלול לפחות 8 תווים ועד 72 בתים בקידוד UTF-8.",
+                _ => "Use at least 8 characters and at most 72 UTF-8 bytes."
+            };
+            return;
+        }
         if (password != confirmPassword)
         {
             if (currentLanguage == "ru")
@@ -532,7 +544,7 @@
                 if (currentLanguage == "ru")
                 {
                     message =
-                        "Заполните все обязательные поля";
+                        "Проверьте имя, адрес почты и пароль";
                 }
                 else if (currentLanguage == "he")
                 {
@@ -542,7 +554,7 @@
                 else
                 {
                     message =
-                        "All fields are required";
+                        "Check username, email and password";
                 }
             }
 
