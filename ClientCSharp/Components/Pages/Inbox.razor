@@ -111,6 +111,17 @@
 
                         <div class="actions">
 
+                            @if (confirmDelete == document.Id)
+                            {
+                                <span>Remove from Inbox and Sent? History will remain.</span>
+                                <button class="confirm-delete" disabled="@document.Working" @onclick="() => DeleteAsync(document)">Confirm</button>
+                                <button @onclick="() => confirmDelete = 0">Cancel</button>
+                            }
+                            else
+                            {
+                                <button class="delete" disabled="@document.Working" @onclick="() => confirmDelete = document.Id">Delete</button>
+                            }
+
                             <button class="verify"
                                     disabled="@document.Working"
                                     @onclick="() => VerifyDocument(document)">
@@ -366,6 +377,30 @@
             PropertyNameCaseInsensitive = true
         };
 
+
+    private int confirmDelete;
+    private async Task DeleteAsync(InboxDocument document)
+    {
+        if (document.Working || confirmDelete != document.Id) return;
+        document.Working = true;
+        try
+        {
+            var request = JsonSerializer.Serialize(new { action = "delete_document", sessionToken, transferId = document.Id });
+            string json = await new ClientSocket().SendAsync(request);
+            var reply = JsonSerializer.Deserialize<JsonElement>(json);
+            if (!reply.GetProperty("success").GetBoolean())
+            {
+                pageMessage = "Could not delete this transfer.";
+                return;
+            }
+            documents.Remove(document);
+            DownloadTicketStore.Discard(owner, document.Id);
+            pageMessage = reply.GetProperty("cleanupPending").GetBoolean()
+                ? "Transfer deleted. Encrypted file cleanup pending." : "Transfer deleted.";
+        }
+        catch { pageMessage = "Deletion not confirmed. Refresh Inbox."; }
+        finally { document.Working = false; confirmDelete = 0; }
+    }
 
     private string owner = "";
     private string sessionToken =
@@ -696,7 +731,7 @@
             string downloadTicket =
                 DownloadTicketStore.CreateTicket(
                     decryptedBytes,
-                    metadata.OriginalFileName, owner, sessionToken
+                    metadata.OriginalFileName, owner, sessionToken, document.Id
                 );
 
 

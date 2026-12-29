@@ -73,7 +73,7 @@ async Task Write(Stream stream, int length, byte[] body)
     BinaryPrimitives.WriteInt32BigEndian(header, length);
     await stream.WriteAsync(header.AsMemory(0, 1), stop.Token);
     await stream.WriteAsync(header.AsMemory(1), stop.Token);
-    await stream.WriteAsync(body, stop.Token);
+    if (body.Length > 0) await stream.WriteAsync(body, stop.Token);
 }
 async Task<int> ReadStatus(Stream stream)
 {
@@ -221,13 +221,63 @@ try
     Check(reset != null && attempts.Count(x => Status(x) == 200) == 1, "reset code consumed once");
     Check(Status(await Send(new { action = "session", sessionToken = charlie })) == 401, "reset revokes session");
     using var downloads = new DownloadTicketStore();
-    var link = downloads.CreateTicket(plain, "file.bin", "1", sender);
+    var link = downloads.CreateTicket(plain, "file.bin", "1", sender, transferId);
     Check(!downloads.TryTakeTicket(link, "2", receiver, out _) && !downloads.TryTakeTicket(link, "1", receiver, out _) &&
         downloads.TryTakeTicket(link, "1", sender, out _) && !downloads.TryTakeTicket(link, "1", sender, out _), "download ticket ownership");
     var retry = new { action = "mark_verified", sessionToken = receiver, transferId, requestId = Guid.NewGuid(),
         timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
     Check(Status(await Send(retry)) == 200 && Status(await Send(retry)) == 409 &&
         Status(await Send(retry with { timestamp = retry.timestamp - 120 })) == 400, "replay and expired request");
+    async Task<string> Stored(int id)
+    {
+        await using var query = new NpgsqlCommand("SELECT stored_file_name FROM document_transfers WHERE id=@id", db);
+        query.Parameters.AddWithValue("id", id);
+        return Path.Combine(directory.FullName, (string)(await query.ExecuteScalarAsync())!);
+    }
+    Task<string> Delete(string sessionToken, int id) =>
+        Send(new { action = "delete_document", sessionToken, transferId = id });
+    var outsider = Parse(await Send(new { action = "login", username = "charlie", password = resetRequest.newPassword }))
+        .GetProperty("sessionToken").GetString()!;
+    Check(Status(await Delete(sender, transferId)) == 404 && Status(await Delete(outsider, transferId)) == 404,
+        "sender and unrelated user cannot delete");
+    string damaged = await Stored(ids[1]);
+    var copy = await File.ReadAllBytesAsync(damaged);
+    copy[0] ^= 1;
+    await File.WriteAllBytesAsync(damaged, copy);
+    Check(Status(await Send(new { action = "mark_verified", sessionToken = receiver, transferId = ids[1] })) == 422,
+        "server rejects corrupted ciphertext");
+    copy[0] ^= 1;
+    await File.WriteAllBytesAsync(damaged, copy);
+    string target = await Stored(transferId);
+    using (File.Open(target, FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        var result = Parse(await Delete(receiver, transferId));
+        Check(result.GetProperty("success").GetBoolean() && result.GetProperty("cleanupPending").GetBoolean(),
+            "locked storage queues deletion");
+    }
+    await server.Handler.Storage.RetryAsync(stop.Token);
+    Check(!File.Exists(target) && (long)(await count.ExecuteScalarAsync())! == 4 &&
+        Status(await Delete(receiver, transferId)) == 404 && (await Download(receiver)).EncryptedBytes.Length == 0,
+        "SQL DELETE and retry after releasing file");
+    var race = await Task.WhenAll(Delete(receiver, ids[2]), Delete(receiver, ids[2]),
+        Send(new { action = "mark_verified", sessionToken = receiver, transferId = ids[2] }));
+    Check(race.Take(2).Select(Status).Order().SequenceEqual(new[] { 200, 404 }) && Status(race[2]) is 200 or 404,
+        "concurrent deletion and verification");
+    foreach (string participant in new[] { sender, receiver, outsider })
+    {
+        var events = Parse(await Send(new { action = "get_history", sessionToken = participant }));
+        Check(events.GetProperty("chainValid").GetBoolean() &&
+            events.GetProperty("blocks").EnumerateArray().Count(x => x.GetProperty("action").GetString() == "DELETED")
+                == (participant == outsider ? 0 : 2), "valid chain and private deletion history");
+    }
+    await using var tamper = new NpgsqlCommand("UPDATE blockchain_blocks SET document_hash=@bad WHERE transfer_id=@id", db);
+    tamper.Parameters.AddWithValue("bad", new string('0', 64));
+    tamper.Parameters.AddWithValue("id", transferId);
+    await tamper.ExecuteNonQueryAsync();
+    Check(!Parse(await Send(new { action = "get_history", sessionToken = receiver })).GetProperty("chainValid").GetBoolean(),
+        "global validation detects altered test block");
+    tamper.Parameters["bad"].Value = encrypted.DocumentHash;
+    await tamper.ExecuteNonQueryAsync();
     var newToken = Parse(await Send(new { action = "login", username = "alpha", password, rememberMe = true }))
         .GetProperty("sessionToken").GetString()!;
     Check(Status(await Send(new { action = "session", sessionToken = sender })) == 401 &&

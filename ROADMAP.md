@@ -1,5 +1,12 @@
 # ROADMAP.md — Secure Documents
 
+## v1.7.0-beta.7 · 29.12.2026
+
+004_audit.sql заменяет FK к передаче независимой историей transfer_audit. DELETE доступен только получателю. Передача исчезает из Inbox и Sent, имя и участники остаются в истории. Событие DELETED и очередь удаления файла фиксируются одной транзакцией. Обработчик повторяет удаление при старте и раз в минуту. Перед VERIFIED сервер проверяет размер, GCM и SHA-256. Сборка и полный тест на отдельном кластере прошли, включая повреждённый файл, изменение блока, отказ посторонним, параллельное удаление и подтверждение, повтор после удержания файла, приватную историю и удаление в Edge.
+
+Миграция рабочей базы не запускалась. До отката используйте согласованную резервную копию. Физическое стирание данных с носителя не гарантируется.
+
+
 ## v1.7.0-beta.6 · 29.12.2026
 
 ApiHandler распределяет команды. UserRepository, AuthService, PasswordResetService, DocumentRepository, DocumentService и BlockchainService разделены. Общие модели ответа вынесены из Razor в ClientCSharp/Network/Responses.cs. SessionGuard обновляет состояние открытых защищённых вкладок. Формула хеша сохранена. Сборки без предупреждений, Tests/Run.ps1 прошёл после переноса моделей.
@@ -58,7 +65,7 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 | v1.7.0-beta.4 | Session Security | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.5 | Authentication Security | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.6 | Architecture Refactoring | Проверено локально, подробности в начале файла. |
-| v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | План |
+| v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.8 | AI Integration | План |
 | v1.7.0-beta.9 | User Experience (Account/Settings/Email) | План |
 | v1.7.0-rc.1 | Release Candidate: regression, clean install | План |
@@ -130,9 +137,9 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 ## 8. Этап 6 — beta.7: Document Management / реальный DELETE / Blockchain
 
 Обязательное условие CRUD. Учитель в вопросе к защите просит удаление document_transfer + .enc только получателем, с сохранением blockchain consistency. Это важнее косметики.
-- [ ] Получить настоящее DDL; спроектировать reversible migration. Текущая FK blockchain_blocks.transfer_id -> document_transfers и History JOIN запрещают наивный DELETE или CASCADE. Сохранить оригинальный transferId/hash/timestamp/block hashes и доступ участника к истории после удаления (отдельный immutable transfer audit snapshot/tombstone с metadata+ACL либо эквивалент, не удалять blocks). Не переписывать hash formula существующих блоков.
-- [ ] Server action delete_document, authorization receiverId (sender/third-party cannot), подтверждение UI и ясная семантика Sent: удаляется ли передача для обеих сторон, что остаётся в истории. Domain transaction + audit action DELETED + настоящий DELETE; внешний filesystem не ACID вместе с PostgreSQL — безопасный quarantine/pending cleanup/worker и идемпотентность, согласовать crash recovery. Не утверждать, что физическое удаление гарантирует secure erase SSD.
-- [ ] Защита от racing download/verify/delete, транзакционная проверка статуса/ownership. Mark_verified: серверная верификация GCM+SHA-256 сохранённого ciphertext с доступным защищённым ключом (сервер может это сделать), не доверять client claim; фиксировать корректную семантику события (не доказывает, что получатель прочитал документ). Сделать idempotent.
+- [x] Получить настоящее DDL; спроектировать reversible migration. Текущая FK blockchain_blocks.transfer_id -> document_transfers и History JOIN запрещают наивный DELETE или CASCADE. Сохранить оригинальный transferId/hash/timestamp/block hashes и доступ участника к истории после удаления (отдельный immutable transfer audit snapshot/tombstone с metadata+ACL либо эквивалент, не удалять blocks). Не переписывать hash formula существующих блоков.
+- [x] Server action delete_document, authorization receiverId (sender/third-party cannot), подтверждение UI и ясная семантика Sent: удаляется ли передача для обеих сторон, что остаётся в истории. Domain transaction + audit action DELETED + настоящий DELETE; внешний filesystem не ACID вместе с PostgreSQL — безопасный quarantine/pending cleanup/worker и идемпотентность, согласовать crash recovery. Не утверждать, что физическое удаление гарантирует secure erase SSD.
+- [x] Защита от racing download/verify/delete, транзакционная проверка статуса/ownership. Mark_verified: серверная верификация GCM+SHA-256 сохранённого ciphertext с доступным защищённым ключом (сервер может это сделать), не доверять client claim; фиксировать корректную семантику события (не доказывает, что получатель прочитал документ). Сделать idempotent.
 - [ ] Tests old-chain integrity, new DELETED, history participant visibility, unauthorized/duplicate deletion, failure during cleanup, concurrent download/delete, corrupted file/block. Без реальных пользовательских данных. Commit/tag beta.7.
 
 ## 9. Этап 7 — beta.8: AI Integration

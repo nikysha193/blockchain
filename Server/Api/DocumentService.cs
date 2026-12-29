@@ -4,7 +4,7 @@ using static Server.Api.AuthService;
 
 namespace Server.Api;
 
-internal sealed class DocumentService(DocumentRepository repository, string documentsDirectory)
+internal sealed class DocumentService(DocumentRepository repository, DocumentStorage storage)
 {
     private static string Error(int status, string message) => Reply(status, message);
     private static bool IsBase64(string value, int size)
@@ -52,7 +52,7 @@ internal sealed class DocumentService(DocumentRepository repository, string docu
         if (length != size) return Error(400, "Inconsistent file size");
 
         string stored = Guid.NewGuid().ToString("N") + ".enc";
-        string path = Path.Combine(documentsDirectory, stored);
+        string path = storage.PathFor(stored);
         bool owned = false;
         bool committing = false;
         try
@@ -106,7 +106,7 @@ internal sealed class DocumentService(DocumentRepository repository, string docu
             return;
         }
 
-        string path = Path.Combine(documentsDirectory, Path.GetFileName(result.StoredFileName));
+        string path = storage.PathFor(result.StoredFileName);
         if (!File.Exists(path))
         {
             await wire.WriteJsonAsync(Error(404, "Encrypted file not found"));

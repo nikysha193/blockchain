@@ -29,7 +29,7 @@ internal static class BlockchainService
                 bb.previous_hash,
                 bb.block_hash
             FROM blockchain_blocks bb
-            INNER JOIN document_transfers dt
+            INNER JOIN transfer_audit dt
                 ON dt.id = bb.transfer_id
             WHERE
                 dt.sender_id = @currentUserId

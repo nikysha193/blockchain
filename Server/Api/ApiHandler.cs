@@ -11,6 +11,7 @@ public class ApiHandler
     // Хранилище активных Session Token.
     internal readonly SessionStore sessionStore;
 
+    internal readonly DocumentStorage Storage;
     internal readonly DocumentRepository Documents;
     private readonly UserRepository users;
 
@@ -18,19 +19,20 @@ public class ApiHandler
     private readonly AuthService auth;
     internal readonly PasswordResetService recovery;
 
-    public ApiHandler(string connectionString, ServerKeyProtector? protector = null)
+    public ApiHandler(string connectionString, ServerKeyProtector protector, string directory)
     {
         this.connectionString = connectionString;
         sessionStore = new SessionStore(connectionString);
         users = new UserRepository(connectionString);
         auth = new AuthService(users, sessionStore, TimeProvider.System);
         recovery = new PasswordResetService(users, TimeProvider.System) { Deliver = RecoveryMail.DeliverAsync };
-        Documents = new DocumentRepository(connectionString, sessionStore, protector ?? new ServerKeyProtector());
+        Storage = new DocumentStorage(connectionString, directory);
+        Documents = new DocumentRepository(connectionString, sessionStore, protector, Storage);
     }
 
     public async Task<string> HandleAsync(
         string action,
-        JsonElement data
+        JsonElement data, CancellationToken cancellation
     )
     {
         if (action is "session" or "logout")
@@ -51,7 +53,7 @@ public class ApiHandler
         if (action is "forgot_password_request" or "forgot_password_verify" or "forgot_password_reset")
             return await recovery.HandleAsync(action, data);
 
-        if (action is not ("get_users" or "get_inbox" or "get_sent" or "get_history" or "mark_verified"))
+        if (action is not ("get_users" or "get_inbox" or "get_sent" or "get_history" or "mark_verified" or "delete_document"))
             return AuthService.Reply(400, "Unknown action");
         string credential = AuthService.Field(data, "sessionToken");
         var current = await sessionStore.FindAsync(credential);
@@ -62,7 +64,8 @@ public class ApiHandler
             "get_inbox" => await Documents.ListAsync(current.UserId, true),
             "get_sent" => await Documents.ListAsync(current.UserId, false),
             "get_history" => await BlockchainService.HistoryAsync(connectionString, current.UserId),
-            "mark_verified" => await Documents.VerifyAsync(credential, data.GetProperty("transferId").GetInt32(), current.UserId),
+            "delete_document" => await Documents.DeleteAsync(credential, data.GetProperty("transferId").GetInt32(), current.UserId, cancellation),
+            "mark_verified" => await Documents.VerifyAsync(credential, data.GetProperty("transferId").GetInt32(), current.UserId, cancellation),
             _ => AuthService.Reply(400, "Unknown action")
         };
     }

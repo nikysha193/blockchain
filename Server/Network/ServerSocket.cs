@@ -28,8 +28,8 @@ public class ServerSocket
     internal ServerSocket(string connectionString, string directory, ServerKeyProtector protector,
         int port, TimeSpan deadline, X509Certificate2 certificate)
     {
-        apiHandler = new ApiHandler(connectionString, protector);
-        documents = new DocumentService(apiHandler.Documents, directory);
+        apiHandler = new ApiHandler(connectionString, protector, directory);
+        documents = new DocumentService(apiHandler.Documents, apiHandler.Storage);
         this.deadline = deadline;
         this.certificate = certificate;
         Directory.CreateDirectory(directory);
@@ -40,6 +40,7 @@ public class ServerSocket
     public async Task StartAsync(CancellationToken stopping = default)
     {
         using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        var cleanup = apiHandler.Storage.RunAsync(shutdown.Token);
         try
         {
             while (true)
@@ -73,6 +74,7 @@ public class ServerSocket
                         using var stream = new NetworkStream(socket);
                         using var tls = await Transport.ServerAsync(stream, certificate, lifetime.Token);
                         await HandleAsync(new FrameConnection(tls, lifetime.Token), lifetime.Token);
+                        await tls.ShutdownAsync().WaitAsync(lifetime.Token);
                     }
                     catch (Exception ex) when (ex is OperationCanceledException or EndOfStreamException or SocketException) { }
                     catch (Exception ex)
@@ -94,6 +96,7 @@ public class ServerSocket
             shutdown.Cancel();
             // Drain active handlers, including file cleanup and pending commits.
             for (int i = 0; i < MaxConcurrentClients; i++) await clientSlots.WaitAsync();
+            await cleanup;
             certificate.Dispose();
         }
     }
@@ -136,10 +139,10 @@ public class ServerSocket
             else if (action is "login" or "register" or "forgot_password_reset")
             {
                 await passwordSlots.WaitAsync(token);
-                try { response = await apiHandler.HandleAsync(action, root); }
+                try { response = await apiHandler.HandleAsync(action, root, token); }
                 finally { passwordSlots.Release(); }
             }
-            else response = await apiHandler.HandleAsync(action, root);
+            else response = await apiHandler.HandleAsync(action, root, token);
         }
         catch (Exception ex) when (!downloadStarted && ex is JsonException or InvalidDataException
             or DecoderFallbackException or KeyNotFoundException or FormatException or InvalidOperationException)

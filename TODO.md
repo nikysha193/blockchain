@@ -1,5 +1,12 @@
 # TODO.md — рабочая очередь и тесты
 
+## v1.7.0-beta.7 · 29.12.2026
+
+004_audit.sql заменяет FK к передаче независимой историей transfer_audit. DELETE доступен только получателю. Передача исчезает из Inbox и Sent, имя и участники остаются в истории. Событие DELETED и очередь удаления файла фиксируются одной транзакцией. Обработчик повторяет удаление при старте и раз в минуту. Перед VERIFIED сервер проверяет размер, GCM и SHA-256. Сборка и полный тест на отдельном кластере прошли, включая повреждённый файл, изменение блока, отказ посторонним, параллельное удаление и подтверждение, повтор после удержания файла, приватную историю и удаление в Edge.
+
+Миграция рабочей базы не запускалась. До отката используйте согласованную резервную копию. Физическое стирание данных с носителя не гарантируется.
+
+
 ## v1.7.0-beta.6 · 29.12.2026
 
 ApiHandler распределяет команды. UserRepository, AuthService, PasswordResetService, DocumentRepository, DocumentService и BlockchainService разделены. Общие модели ответа вынесены из Razor в ClientCSharp/Network/Responses.cs. SessionGuard обновляет состояние открытых защищённых вкладок. Формула хеша сохранена. Сборки без предупреждений, Tests/Run.ps1 прошёл после переноса моделей.
@@ -113,13 +120,13 @@ PASS — одноразовый билет, 60 параллельных запр
 
 ## 6. beta.7 — P0 CRUD DELETE + Blockchain / P1 verification
 
-- [ ] DOC-01 inspect actual DDL (schema-only) for FK blockchain_blocks -> document_transfers, constraints/indexes/timestamps; model actual deletion semantics. Migration must preserve existing chain/hash formula/transfer ID/history ACL. Consider independent audit transfer snapshots with sender/receiver and minimal file name/hash, adjust FK and history join. Do not cascade-delete blocks, do not mutate previous_hash or block_hash to cover deletion.
-- [ ] DOC-02 user/receiver only delete_document, UI confirm. Decide what sender sees after receiver deletes; history DELETED stays visible only to participants. Actual SQL DELETE from document_transfers and removal of encrypted storage file. Authorize in transaction and lock/serialize against concurrent operations. Untrusted name never used to select file.
-- [ ] DOC-03 Filesystem/DB consistency: plan quarantine or pending-deletion/outbox, transaction for audit+SQL mutation, recover missing/partial cleanup idempotently. Failed operation must not lose file while metadata needs it; committed deletion with FS failure must be discoverable/retryable. Clean rollback/error reporting. No DB restore on production without express consent.
-- [ ] DOC-04 add DELETED to hash-linked ledger and test chain verification on old+new events after DELETE; existing chain private history preserved. Do not record raw document secrets/keys; minimal immutable audit snapshot and privacy implications. Centralized ledger has no external anchor; optional signed anchors later if desired, not mandatory.
-- [ ] DOC-05 mark_verified server-side decrypt/validate tag/hash of stored data, compare expected hash, check original file size and receiver authorization, then atomically update/append once. Avoid trusting a bare client confirmation. Clarify event represents verified stored content/operation, not actual user's reading. Consider streaming and memory limits within GCM library constraints.
+- [x] DOC-01 inspect actual DDL (schema-only) for FK blockchain_blocks -> document_transfers, constraints/indexes/timestamps; model actual deletion semantics. Migration must preserve existing chain/hash formula/transfer ID/history ACL. Consider independent audit transfer snapshots with sender/receiver and minimal file name/hash, adjust FK and history join. Do not cascade-delete blocks, do not mutate previous_hash or block_hash to cover deletion.
+- [x] DOC-02 user/receiver only delete_document, UI confirm. Decide what sender sees after receiver deletes; history DELETED stays visible only to participants. Actual SQL DELETE from document_transfers and removal of encrypted storage file. Authorize in transaction and lock/serialize against concurrent operations. Untrusted name never used to select file.
+- [x] DOC-03 Filesystem/DB consistency: plan quarantine or pending-deletion/outbox, transaction for audit+SQL mutation, recover missing/partial cleanup idempotently. Failed operation must not lose file while metadata needs it; committed deletion with FS failure must be discoverable/retryable. Clean rollback/error reporting. No DB restore on production without express consent.
+- [x] DOC-04 add DELETED to hash-linked ledger and test chain verification on old+new events after DELETE; existing chain private history preserved. Do not record raw document secrets/keys; minimal immutable audit snapshot and privacy implications. Centralized ledger has no external anchor; optional signed anchors later if desired, not mandatory.
+- [x] DOC-05 mark_verified server-side decrypt/validate tag/hash of stored data, compare expected hash, check original file size and receiver authorization, then atomically update/append once. Avoid trusting a bare client confirmation. Clarify event represents verified stored content/operation, not actual user's reading. Consider streaming and memory limits within GCM library constraints.
 - [ ] DOC-06 file policies: harmonize limits and actual content vs extension where possible, no arbitrary file execution, guard ZIP extraction for AI, filenames sanitized and header-safe, download safe MIME/no-store; test unauthorized/oversize/malformed/hash/tag/file corruption.
-- [ ] DOC-07 tests deletion receiver vs sender/third party, repeated deletion, download/verify race, chain integrity and privacy, crash/retry, orphan cleanup. Actual DB DELETE demonstrates CRUD. Tag beta.7.
+- [x] DOC-07 tests deletion receiver vs sender/third party, repeated deletion, download/verify race, chain integrity and privacy, crash/retry, orphan cleanup. Actual DB DELETE demonstrates CRUD. Tag beta.7.
 
 ## 7. beta.8 — AI P1 (отчёт AI partial + runtime result)
 
@@ -172,10 +179,10 @@ Use synthetic test accounts and docs, isolated DB and storage for corruption/loa
 - [ ] Sender Sent, receiver Inbox; a third account cannot discover/download/mark_verified/delete via guessed ID. UserId server-derived, not client metadata.
 - [ ] Receiver Open & Verify -> download ciphertext and metadata, AES-GCM succeeds, SHA-256 equals original, server-side verification once, VERIFIED block and proper statuses. Actual browser download byte-identical; no raw document persisted server-side.
 - [ ] Download ticket usable once within TTL by correct owner/session; wrong owner doesn't consume valid ticket, expired/revoked/unknown fails; direct endpoint without cookie blocked; original filename sane.
-- [ ] Tamper one byte ciphertext/tag or wrong nonce/key on copy; fails securely, no Verified or usable download. Tamper one block/hash/previous_hash in isolated DB and ValidateBlockchainAsync fails; restore fixture.
-- [ ] Verify chain global when private view only own transfer events; concurrent appends, unchanged historical block formula; duplicate verify safe.
+- [x] Tamper one byte ciphertext/tag or wrong nonce/key on copy; fails securely, no Verified or usable download. Tamper one block/hash/previous_hash in isolated DB and ValidateBlockchainAsync fails; restore fixture.
+- [x] Verify chain global when private view only own transfer events; concurrent appends, unchanged historical block formula; duplicate verify safe.
 - [ ] SQL injection test with ordinary malicious-looking string in synthetic username rejected by parameterized query; path traversal filename does not escape storage; malformed JSON returns safe status and no stacktrace.
-- [ ] DELETE receiver confirm -> DB transfer DELETE + storage removal or documented pending cleanup, DELETED block preserved, chain valid; sender/third party denied, repeat harmless, ACL history after deletion, failure recovery.
+- [x] DELETE receiver confirm -> DB transfer DELETE + storage removal or documented pending cleanup, DELETED block preserved, chain valid; sender/third party denied, repeat harmless, ACL history after deletion, failure recovery.
 - [ ] Boundary file sizes/length mismatch/corrupted upload, two files with same original name do not overwrite. UI supports expected limits. No secret values in logs, tracking, AI DB metadata, temp files.
 
 ### TEST-AI

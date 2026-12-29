@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using SecureDocuments.Network;
 using System.Globalization;
 using System.Text.Json;
 using Npgsql;
@@ -7,7 +9,7 @@ using static Server.Api.AuthService;
 
 namespace Server.Api;
 
-internal sealed class DocumentRepository(string connectionString, SessionStore sessions, ServerKeyProtector protector)
+internal sealed class DocumentRepository(string connectionString, SessionStore sessions, ServerKeyProtector protector, DocumentStorage storage)
 {
     internal Func<NpgsqlTransaction, Task> CommitUpload { get; set; } = tx => tx.CommitAsync();
 
@@ -63,6 +65,12 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
         insert.Parameters.AddWithValue("nonce", nonce);
         insert.Parameters.AddWithValue("tag", tag);
         int id = (int)(await insert.ExecuteScalarAsync(cancellation))!;
+        await using var snapshot = new NpgsqlCommand("""
+            INSERT INTO transfer_audit(id,sender_id,receiver_id,original_file_name)
+            SELECT id,sender_id,receiver_id,original_file_name FROM document_transfers WHERE id=@id
+            """, db, tx);
+        snapshot.Parameters.AddWithValue("id", id);
+        await snapshot.ExecuteNonQueryAsync(cancellation);
         await BlockchainService.AddBlockchainBlockAsync(db, tx, id, hash, "SENT");
         if (!await SessionStore.LockValidAsync(db, tx, token)) return Reply(401, "Session expired");
         cancellation.ThrowIfCancellationRequested();
@@ -142,7 +150,70 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
         await update.ExecuteNonQueryAsync();
     }
 
-    public async Task<string> VerifyAsync(string token, int id, int user)
+    private readonly SemaphoreSlim verificationSlots = new(2, 2);
+
+    private async Task<bool> CheckContentAsync(string stored, long size, string hash, string protectedKey,
+        string nonce, string tag, CancellationToken token)
+    {
+        if (size is <= 0 or > FrameConnection.DownloadLimit) return false;
+        await verificationSlots.WaitAsync(token);
+        byte[]? plain = null;
+        byte[]? key = null;
+        try
+        {
+            await using var file = File.OpenRead(storage.PathFor(stored));
+            if (file.Length != size) return false;
+            byte[] ciphertext = new byte[(int)size];
+            await file.ReadExactlyAsync(ciphertext, token);
+            key = Convert.FromBase64String(protector.UnprotectKey(protectedKey));
+            plain = new byte[ciphertext.Length];
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(Convert.FromBase64String(nonce), ciphertext, Convert.FromBase64String(tag), plain);
+            return CryptographicOperations.FixedTimeEquals(SHA256.HashData(plain), Convert.FromHexString(hash));
+        }
+        catch (Exception ex) when (ex is IOException or CryptographicException or FormatException or ArgumentException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (key != null) CryptographicOperations.ZeroMemory(key);
+            if (plain != null) CryptographicOperations.ZeroMemory(plain);
+            verificationSlots.Release();
+        }
+    }
+
+    public async Task<string> DeleteAsync(string token, int id, int user, CancellationToken cancellation)
+    {
+        if (id <= 0) return Reply(400, "Invalid id");
+        await using var db = new NpgsqlConnection(connectionString);
+        await db.OpenAsync(cancellation);
+        await using var tx = await db.BeginTransactionAsync(cancellation);
+        if (!await SessionStore.LockValidAsync(db, tx, token)) return Reply(401, "Session expired");
+        await using var delete = new NpgsqlCommand("""
+            DELETE FROM document_transfers WHERE id=@id AND receiver_id=@user
+            RETURNING stored_file_name,document_hash
+            """, db, tx);
+        delete.Parameters.AddWithValue("id", id);
+        delete.Parameters.AddWithValue("user", user);
+        await using var row = await delete.ExecuteReaderAsync(cancellation);
+        if (!await row.ReadAsync(cancellation)) return Reply(404, "Document not found");
+        string stored = row.GetString(0);
+        string hash = row.GetString(1);
+        await row.CloseAsync();
+        storage.PathFor(stored);
+        await using var enqueue = new NpgsqlCommand(
+            "INSERT INTO file_deletions(stored_file_name) VALUES(@file)", db, tx);
+        enqueue.Parameters.AddWithValue("file", stored);
+        await enqueue.ExecuteNonQueryAsync(cancellation);
+        await BlockchainService.AddBlockchainBlockAsync(db, tx, id, hash, "DELETED");
+        cancellation.ThrowIfCancellationRequested();
+        await tx.CommitAsync();
+        bool removed = await storage.TryRemoveAsync(stored, cancellation);
+        return JsonSerializer.Serialize(new { success = true, status = 200, cleanupPending = !removed });
+    }
+
+    public async Task<string> VerifyAsync(string token, int id, int user, CancellationToken cancellation)
     {
         if (id <= 0) return Reply(400, "Invalid id");
         await using var db = new NpgsqlConnection(connectionString);
@@ -150,14 +221,17 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
         await using var tx = await db.BeginTransactionAsync();
         if (!await SessionStore.LockValidAsync(db, tx, token)) return Reply(401, "Session expired");
         await using var select = new NpgsqlCommand("""
-            SELECT status,document_hash FROM document_transfers WHERE id=@id AND receiver_id=@user FOR UPDATE
+            SELECT status,document_hash,stored_file_name,file_size,encrypted_aes_key,aes_nonce,aes_tag FROM document_transfers WHERE id=@id AND receiver_id=@user FOR UPDATE
             """, db, tx);
         select.Parameters.AddWithValue("id", id);
         select.Parameters.AddWithValue("user", user);
         await using var reader = await select.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) return Reply(404, "Document not found");
-        if (reader.GetString(0) == "Verified") return Reply(200, "Already verified");
         string hash = reader.GetString(1);
+        if (!await CheckContentAsync(reader.GetString(2), reader.GetInt64(3), hash, reader.GetString(4),
+            reader.GetString(5), reader.GetString(6), cancellation))
+            return Reply(422, "Document integrity check failed");
+        if (reader.GetString(0) == "Verified") return Reply(200, "Already verified");
         await reader.CloseAsync();
         await using var update = new NpgsqlCommand("UPDATE document_transfers SET status='Verified' WHERE id=@id", db, tx);
         update.Parameters.AddWithValue("id", id);

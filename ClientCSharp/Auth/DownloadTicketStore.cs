@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace ClientCSharp.Auth;
 
-public sealed record DownloadTicketData(byte[] FileBytes, string FileName, string Owner, string Session, DateTimeOffset Until);
+public sealed record DownloadTicketData(byte[] FileBytes, string FileName, string Owner, string Session, int TransferId, DateTimeOffset Until);
 
 public sealed class DownloadTicketStore : IDisposable
 {
@@ -14,7 +14,7 @@ public sealed class DownloadTicketStore : IDisposable
         cleanup = new Timer(_ => Sweep(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
 
-    public string CreateTicket(byte[] fileBytes, string fileName, string owner, string session)
+    public string CreateTicket(byte[] fileBytes, string fileName, string owner, string session, int transferId)
     {
         lock (tickets)
         {
@@ -24,7 +24,7 @@ public sealed class DownloadTicketStore : IDisposable
                 tickets.Values.Count(x => x.Owner == owner) >= 10)
                 throw new InvalidOperationException("Download queue full or invalid owner");
             string id = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            tickets.Add(id, new(fileBytes.ToArray(), Path.GetFileName(fileName), owner, session, DateTimeOffset.UtcNow.AddMinutes(5)));
+            tickets.Add(id, new(fileBytes.ToArray(), Path.GetFileName(fileName), owner, session, transferId, DateTimeOffset.UtcNow.AddMinutes(5)));
             return id;
         }
     }
@@ -39,6 +39,18 @@ public sealed class DownloadTicketStore : IDisposable
             tickets.Remove(id);
             file = item;
             return true;
+        }
+    }
+
+    public void Discard(string owner, int transferId)
+    {
+        lock (tickets)
+        {
+            foreach (var item in tickets.Where(x => x.Value.Owner == owner && x.Value.TransferId == transferId).ToArray())
+            {
+                Array.Clear(item.Value.FileBytes);
+                tickets.Remove(item.Key);
+            }
         }
     }
 
