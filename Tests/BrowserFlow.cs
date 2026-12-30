@@ -32,7 +32,7 @@ internal sealed class BrowserFlow : IDisposable
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         info.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ClientCSharp.dll"));
-        info.Environment.Remove("SD_TEST_PASSWORD");
+        RemoveSecrets(info);
         info.Environment["SD_PORT"] = port.ToString();
         info.Environment["ASPNETCORE_URLS"] = url;
         info.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
@@ -43,9 +43,11 @@ internal sealed class BrowserFlow : IDisposable
         {
             using var a = new BrowserFlow(url, token);
             using var b = new BrowserFlow(url, token);
-            await Task.WhenAll(a.Login("alpha", password), b.Login("bravo", password));
-            Console.WriteLine("PASS two independent Edge logins");
+            await Task.WhenAll(a.Login("alpha", password), b.Login("bravo", password, remember: true));
+            Console.WriteLine("PASS two independent Edge logins, session and seven-day cookies");
             await a.Go("/send", "select option:nth-child(2)");
+            await a.Wait("getEventListeners(document.querySelector('input[type=file]')).change?.length > 0",
+                "Blazor file selection handler");
             if (Environment.GetEnvironmentVariable("SD_TEST_OLLAMA") == "1")
             {
                 await a.Eval("""
@@ -57,8 +59,11 @@ internal sealed class BrowserFlow : IDisposable
                         input.dispatchEvent(new Event('change',{bubbles:true}));
                     })()
                     """);
-                await a.Wait("document.querySelector('.sensitivity')?.innerText.trim()==='HIGH' && document.querySelector('.confirm-analysis')",
-                    "high sensitivity requires confirmation", attempts: 400);
+                await a.Wait("document.querySelector('.file-info')?.textContent.includes('sample.txt')", "text file selected");
+                await a.Wait("document.querySelector('.sensitivity')", "AI analysis completed", attempts: 400);
+                if (!await a.Eval("document.querySelector('.sensitivity')?.textContent.trim()==='HIGH' && !!document.querySelector('.confirm-analysis')"))
+                    throw new Exception("Live AI did not produce a HIGH confirmation");
+                Console.WriteLine("PASS browser HIGH requires confirmation");
                 await a.Eval("document.querySelector('.confirm-analysis').click()");
                 await a.Wait("document.querySelector('.confirm-analysis').checked", "confirm first document");
             }
@@ -86,7 +91,14 @@ internal sealed class BrowserFlow : IDisposable
             await b.Wait("document.querySelector('.download')", "verify");
             await b.Wait("""
                 (async()=>{let url=document.querySelector('.download').href;
-                let r=await fetch(url);return await r.text()==='browser-fixture' && (await fetch(url)).status===404})()
+                const guest=await fetch(url,{credentials:'omit',redirect:'manual'});
+                return guest.type==='opaqueredirect'||guest.status===401})()
+                """, "guest blocked without consuming ticket", true);
+            await b.Wait("""
+                (async()=>{let url=document.querySelector('.download').href;
+                let r=await fetch(url);return r.headers.get('cache-control')?.includes('no-store') &&
+                r.headers.get('content-disposition')?.includes('browser.bin') &&
+                await r.text()==='browser-fixture' && (await fetch(url)).status===404})()
                 """, "download and single use", true);
             await b.Eval("document.querySelector('.delete').click()");
             await b.Wait("document.querySelector('.confirm-delete')", "delete confirmation");
@@ -98,6 +110,7 @@ internal sealed class BrowserFlow : IDisposable
             await a.Go("/sent", ".card");
             await a.Wait("document.body.innerText.includes('test.bin') && !document.body.innerText.includes('browser.bin')", "sender list after deletion");
             await b.Command("Emulation.setDeviceMetricsOverride", new { width = 390, height = 844, deviceScaleFactor = 1, mobile = true });
+            await b.CheckWorkPages("en");
             await b.Go("/account", ".change-password");
             await b.Wait("document.body.innerText.includes('bravo@example.invalid')", "account identity");
             await b.Go("/settings", ".language");
@@ -106,11 +119,23 @@ internal sealed class BrowserFlow : IDisposable
             await b.Wait("document.documentElement.scrollWidth <= innerWidth && document.querySelector('.save-settings').getBoundingClientRect().width > 0", "mobile settings");
             await b.Eval("document.querySelector('.save-settings').click()");
             await b.Wait("document.querySelector('.dashboard[dir=rtl].workspace-light')", "persisted RTL");
+            await b.CheckWorkPages("he");
             await b.Go("/settings", ".language");
             await b.Eval("(()=>{let el=document.querySelector('.language');el.value='ru';el.dispatchEvent(new Event('change',{bubbles:true}))})()");
             await b.Wait("document.querySelector('.profile-page[lang=ru]')", "Russian");
             await b.Eval("document.querySelector('.save-settings').click()");
             await b.Wait("document.querySelector('.dashboard[lang=ru]')", "persisted language");
+            await b.CheckWorkPages("ru");
+            await b.Wait("document.body.innerText.includes('Удалён')", "Russian deletion status");
+            var relogin = await new ClientCSharp.Network.ClientSocket(port).SendAsync(
+                JsonSerializer.Serialize(new { action = "login", username = "bravo", password }), token);
+            if (!JsonSerializer.Deserialize<JsonElement>(relogin).GetProperty("success").GetBoolean())
+                throw new Exception("Second sign-in failed");
+            await b.Wait("""
+                (async()=>{let r=await fetch('/download?ticket=expired',{redirect:'manual'});
+                return r.type==='opaqueredirect'||r.status===401})()
+                """, "stale cookie after second sign-in", true);
+            Console.WriteLine("PASS anonymous download denied, stale browser session rejected");
             Console.WriteLine("PASS account, saved theme, Hebrew RTL and Russian");
             await a.Go("/dashboard", ".account-toggle");
             await a.Wait("(async()=> (await fetch('/auth/logout',{method:'POST'})).status===400)()", "logout CSRF", true);
@@ -131,11 +156,18 @@ internal sealed class BrowserFlow : IDisposable
         }
     }
 
-    private async Task Login(string name, string password)
+    private static void RemoveSecrets(ProcessStartInfo start)
+    {
+        foreach (string name in new[] { "SD_TEST_PASSWORD", "PGPASSWORD", "SD_TEST_ARCHIVE",
+            "SD_SMTP_USER", "SD_SMTP_PASSWORD", "ConnectionStrings__PostgreSQL" })
+            start.Environment.Remove(name);
+    }
+
+    private async Task Login(string name, string password, bool remember = false)
     {
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             @"Microsoft\Edge\Application\msedge.exe")) { UseShellExecute = false, CreateNoWindow = true };
-        start.Environment.Remove("SD_TEST_PASSWORD");
+        RemoveSecrets(start);
         foreach (string arg in new[] { "--headless=new", "--no-first-run", "--disable-sync", "--disable-background-networking",
             "--disable-extensions", "--no-default-browser-check", "--remote-debugging-port=0", "--user-data-dir=" + profile.FullName, "about:blank" })
             start.ArgumentList.Add(arg);
@@ -148,6 +180,19 @@ internal sealed class BrowserFlow : IDisposable
         var page = pages.EnumerateArray().First(x => x.GetProperty("type").GetString() == "page");
         await socket.ConnectAsync(new Uri(page.GetProperty("webSocketDebuggerUrl").GetString()!), token);
         await Go("/login", "input[type=password]");
+        // Prerendered inputs exist before the interactive Blazor circuit is ready.
+        await Wait("""
+            document.querySelector('.settings-capsule.open') ||
+            (document.querySelector('.settings-gear-button').click(), false)
+            """, "interactive login form");
+        await Eval("document.querySelector('.settings-gear-button').click()");
+        await Wait("!document.querySelector('.settings-capsule.open')", "close login settings");
+        if (remember)
+        {
+            await Eval("document.querySelector('.remember-me input').click()");
+            await Wait("document.querySelector('.remember-me input').checked", "remember me selected");
+        }
+        var beforeLogin = DateTimeOffset.UtcNow;
         await Eval($$"""
             (()=>{for(const [type,value] of [['text','{{name}}'],['password',{{JsonSerializer.Serialize(password)}}]]){
                 let input=document.querySelector('input[type='+type+']');
@@ -155,6 +200,42 @@ internal sealed class BrowserFlow : IDisposable
             }document.querySelector('button[type=submit]').click();return true})()
             """);
         await Wait("location.pathname==='/dashboard'", "login redirect");
+        var cookies = await Command("Network.getCookies", new { urls = new[] { url } });
+        var cookie = cookies.GetProperty("result").GetProperty("cookies").EnumerateArray()
+            .Single(x => x.GetProperty("name").GetString() == "SecureDocumentsAuth");
+        if (!cookie.GetProperty("httpOnly").GetBoolean()) throw new Exception("Cookie missing HttpOnly");
+        if (cookie.GetProperty("sameSite").GetString() != "Strict") throw new Exception("Cookie missing SameSite Strict");
+        if (cookie.GetProperty("session").GetBoolean() == remember)
+            throw new Exception($"Unexpected cookie persistence for remember={remember}");
+        if (remember)
+        {
+            // HTTP Date and Expires have second precision. Chromium also corrects for server clock skew.
+            var expiry = DateTimeOffset.FromUnixTimeSeconds((long)cookie.GetProperty("expires").GetDouble());
+            if (expiry < beforeLogin.AddDays(7).AddSeconds(-2) || expiry > DateTimeOffset.UtcNow.AddDays(7).AddSeconds(2))
+                throw new Exception($"Unexpected remembered lifetime in seconds: {(expiry - beforeLogin).TotalSeconds:F1}");
+        }
+    }
+
+    private async Task CheckWorkPages(string language)
+    {
+        await Command("Page.bringToFront", new { });
+        var direction = language == "he" ? "rtl" : "ltr";
+        foreach (var path in new[] { "/send", "/inbox", "/sent", "/history" })
+        {
+            await Go(path, $"[lang={language}][dir={direction}] h1");
+            await Command("Input.dispatchKeyEvent", new { type = "rawKeyDown", key = "Tab", code = "Tab", windowsVirtualKeyCode = 9 });
+            await Command("Input.dispatchKeyEvent", new { type = "keyUp", key = "Tab", code = "Tab", windowsVirtualKeyCode = 9 });
+            await Wait("document.activeElement.matches('button,a,input,select')", "keyboard focus " + path);
+            if (!await Eval("""
+                document.documentElement.scrollWidth <= innerWidth &&
+                [...document.querySelectorAll('button,select,a.download')].every(el => {
+                    const box = el.getBoundingClientRect();
+                    return !box.width || (box.left >= -1 && box.right <= innerWidth + 1);
+                })
+                """))
+                Console.WriteLine($"REVIEW mobile width {language} {path}");
+        }
+        Console.WriteLine($"PASS language, direction and keyboard focus on four work pages ({language})");
     }
 
     private async Task Go(string path, string selector)
@@ -176,7 +257,7 @@ internal sealed class BrowserFlow : IDisposable
 
     private async Task<bool> Eval(string expression)
     {
-        var result = await Command("Runtime.evaluate", new { expression, awaitPromise = true, returnByValue = true });
+        var result = await Command("Runtime.evaluate", new { expression, awaitPromise = true, returnByValue = true, includeCommandLineAPI = true });
         return result.TryGetProperty("result", out var r) && r.TryGetProperty("result", out var value)
             && value.TryGetProperty("value", out var item) && item.ValueKind == JsonValueKind.True;
     }

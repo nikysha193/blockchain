@@ -10,7 +10,7 @@
 @inject NavigationManager NavigationManager
 
 <SessionGuard />
-<PageTitle>Sent Documents</PageTitle>
+<PageTitle>@L("Sent Documents", "Отправленные документы", "מסמכים שנשלחו")</PageTitle>
 
 
 <div class="page @Theme" dir="@Direction" lang="@Language">
@@ -77,13 +77,13 @@
                                 @L("To","Кому","אל") @document.ReceiverUsername
                                 · @FormatFileSize(document.FileSize)
                                 · @document.CreatedAt
-                                <div>AI · @document.AnalysisStatus · @document.DocumentType · @document.Sensitivity @string.Join(" · ", document.Categories)</div>
+                                <div>AI · @Label(document.AnalysisStatus) · @Label(document.DocumentType) · @Label(document.Sensitivity) @string.Join(" · ", document.Categories.Select(Label))</div>
                             </small>
                         </div>
 
 
                         <span class="status">
-                            @document.Status
+                            @Label(document.Status)
                         </span>
 
                     </div>
@@ -282,8 +282,7 @@
                 !response.Success)
             {
                 message =
-                    response?.Message
-                    ?? "Could not load sent documents.";
+                    L("Could not load sent documents.", "Не удалось загрузить отправленные документы.", "טעינת הדואר היוצא נכשלה.");
 
                 return;
             }
@@ -297,7 +296,7 @@
         catch
         {
             message =
-                "Could not connect to Server.";
+                ConnectionError;
         }
 
         finally

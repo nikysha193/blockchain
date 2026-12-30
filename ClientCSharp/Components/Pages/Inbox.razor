@@ -98,14 +98,14 @@
                                 @L("From","От","מאת") @document.SenderUsername
                                 · @FormatFileSize(document.FileSize)
                                 · @document.CreatedAt
-                                <div>AI · @document.AnalysisStatus · @document.DocumentType · @document.Sensitivity @string.Join(" · ", document.Categories)</div>
+                                <div>AI · @Label(document.AnalysisStatus) · @Label(document.DocumentType) · @Label(document.Sensitivity) @string.Join(" · ", document.Categories.Select(Label))</div>
                             </div>
 
                         </div>
 
 
                         <div class="status @StatusClass(document)">
-                            @DisplayStatus(document)
+                            @Label(DisplayStatus(document))
                         </div>
 
 
@@ -390,15 +390,15 @@
             var reply = JsonSerializer.Deserialize<JsonElement>(json);
             if (!reply.GetProperty("success").GetBoolean())
             {
-                pageMessage = "Could not delete this transfer.";
+                pageMessage = L("Could not delete this transfer.", "Не удалось удалить передачу.", "מחיקת ההעברה נכשלה.");
                 return;
             }
             documents.Remove(document);
             DownloadTicketStore.Discard(owner, document.Id);
             pageMessage = reply.GetProperty("cleanupPending").GetBoolean()
-                ? "Transfer deleted. Encrypted file cleanup pending." : "Transfer deleted.";
+                ? L("Transfer deleted. Encrypted file cleanup pending.", "Передача удалена. Зашифрованный файл в очереди на удаление.", "ההעברה נמחקה. הקובץ המוצפן ממתין למחיקה.") : L("Transfer deleted.", "Передача удалена.", "ההעברה נמחקה.");
         }
-        catch { pageMessage = "Deletion not confirmed. Refresh Inbox."; }
+        catch { pageMessage = L("Deletion not confirmed. Refresh Inbox.", "Удаление не подтверждено. Обновите входящие.", "המחיקה לא אושרה. רעננו את הדואר הנכנס."); }
         finally { document.Working = false; confirmDelete = 0; }
     }
 
@@ -513,8 +513,7 @@
                 !response.Success)
             {
                 pageMessage =
-                    response?.Message
-                    ?? "Could not load inbox.";
+                    L("Could not load inbox.", "Не удалось загрузить входящие.", "טעינת הדואר הנכנס נכשלה.");
 
                 documents =
                     new();
@@ -531,7 +530,7 @@
         catch
         {
             pageMessage =
-                "Could not connect to Server.";
+                ConnectionError;
         }
 
         finally
@@ -552,6 +551,11 @@
         }
 
 
+        if (!FileSlots.Wait(0))
+        {
+            pageMessage = L("Two transfers are in progress. Try again shortly.", "Уже идут две передачи. Попробуйте позже.", "שתי העברות מתבצעות. נסו שוב בקרוב.");
+            return;
+        }
         document.Working =
             true;
 
@@ -611,8 +615,7 @@
                     "Failed";
 
                 pageMessage =
-                    metadata?.Message
-                    ?? "Document could not be opened.";
+                    L("Document could not be opened.", "Не удалось открыть документ.", "פתיחת המסמך נכשלה.");
 
                 return;
             }
@@ -625,7 +628,7 @@
                     "Failed";
 
                 pageMessage =
-                    "Encrypted document is empty.";
+                    L("Encrypted document is empty.", "Зашифрованный документ пуст.", "המסמך המוצפן ריק.");
 
                 return;
             }
@@ -665,7 +668,7 @@
                     "Failed";
 
                 pageMessage =
-                    $"Verification failed for {document.OriginalFileName}.";
+                    L("File hash mismatch.", "Хеш файла не совпадает.", "גיבוב הקובץ אינו תואם.");
 
                 return;
             }
@@ -712,8 +715,7 @@
                     "Failed";
 
                 pageMessage =
-                    verifyResponse?.Message
-                    ?? "Verification result could not be saved.";
+                    L("Verification result could not be saved.", "Сервер не подтвердил проверку.", "האימות בשרת נכשל.");
 
                 return;
             }
@@ -744,7 +746,7 @@
 
 
             pageMessage =
-                $"{document.OriginalFileName} decrypted successfully and SHA-256 is correct.";
+                L("File decrypted. SHA-256 matches.", "Файл расшифрован. SHA-256 совпадает.", "הקובץ פוענח. גיבוב SHA-256 תואם.");
         }
 
         catch (CryptographicException)
@@ -753,13 +755,13 @@
                 "Failed";
 
             pageMessage =
-                "Decryption or authentication failed.";
+                L("Decryption or authentication failed.", "Ошибка расшифровки или проверки подлинности.", "הפענוח או בדיקת האותנטיות נכשלו.");
         }
 
         catch (SocketException)
         {
             pageMessage =
-                "Could not connect to Server.";
+                ConnectionError;
         }
 
         catch
@@ -768,7 +770,7 @@
                 "Failed";
 
             pageMessage =
-                "Document verification failed.";
+                L("Document verification failed.", "Не удалось проверить документ.", "אימות המסמך נכשל.");
         }
 
         finally
@@ -781,6 +783,7 @@
             }
 
 
+            FileSlots.Release();
             document.Working =
                 false;
         }

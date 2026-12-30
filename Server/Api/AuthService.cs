@@ -12,6 +12,7 @@ internal sealed class AuthService(UserRepository users, SessionStore sessions, T
 {
     // Cap both the work queue per identity and the number of retained identities.
     private readonly Dictionary<string, (int Failures, DateTimeOffset Until)> failures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<DateTimeOffset> recent = new();
     private readonly SemaphoreSlim[] stripes = Enumerable.Range(0, 32).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly string dummy = BCryptNet.HashPassword(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
 
@@ -47,7 +48,7 @@ internal sealed class AuthService(UserRepository users, SessionStore sessions, T
         }
     }
 
-    public async Task<string> LoginAsync(JsonElement data)
+    public async Task<string> LoginAsync(JsonElement data, CancellationToken token = default)
     {
         string name = Field(data, "username").Trim();
         string password = Field(data, "password");
@@ -55,12 +56,16 @@ internal sealed class AuthService(UserRepository users, SessionStore sessions, T
         if (name.Length is 0 or > 50 || name.Any(char.IsControl) || string.IsNullOrWhiteSpace(password) ||
             password.Contains('\0') || Encoding.UTF8.GetByteCount(password) > 72) return denied;
         var gate = stripes[StringComparer.OrdinalIgnoreCase.GetHashCode(name) & 31];
-        await gate.WaitAsync();
+        await gate.WaitAsync(token);
         try
         {
             lock (failures)
             {
                 var now = clock.GetUtcNow();
+                // Blazor is the only network peer. Bound attempts across different names too.
+                while (recent.TryPeek(out var time) && time <= now.AddMinutes(-1)) recent.Dequeue();
+                if (recent.Count >= 120) return Reply(429, "Please try again later");
+                recent.Enqueue(now);
                 foreach (var expired in failures.Where(x => x.Value.Until <= now).Select(x => x.Key).ToArray())
                     failures.Remove(expired);
                 if (failures.TryGetValue(name, out var record) ? record.Failures >= 5 : failures.Count >= 4096)
@@ -78,6 +83,7 @@ internal sealed class AuthService(UserRepository users, SessionStore sessions, T
                 return denied;
             }
             lock (failures) failures.Remove(name);
+            token.ThrowIfCancellationRequested();
             bool remember = data.TryGetProperty("rememberMe", out var flag) && flag.ValueKind == JsonValueKind.True;
             await using var connection = await users.OpenAsync();
             var issued = await sessions.IssueAsync(connection, user.Id, user.Hash, remember);

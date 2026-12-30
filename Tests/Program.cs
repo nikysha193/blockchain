@@ -20,11 +20,15 @@ static void Check(bool ok, string scenario)
 
 static JsonElement Parse(string json) => JsonSerializer.Deserialize<JsonElement>(json);
 static int Status(string json) => Parse(json).GetProperty("status").GetInt32();
-var tickets = new LoginTicketStore();
+var ticketClock = new TestClock();
+var tickets = new LoginTicketStore(ticketClock);
 var ticket = tickets.CreateTicket("test", false, "en", false, Guid.NewGuid().ToString(), DateTimeOffset.UtcNow.AddMinutes(2), 1);
 int consumed = 0;
 Parallel.For(0, 100, i => { if (tickets.TryUseTicket(ticket, out _)) Interlocked.Increment(ref consumed); });
 Check(consumed == 1, "single-use ticket");
+var expired = tickets.CreateTicket("test", false, "en", false, "test", ticketClock.Now.AddHours(1), 1);
+ticketClock.Now = ticketClock.Now.AddMinutes(1);
+Check(!tickets.TryUseTicket(expired, out _), "login ticket expires at one minute");
 
 var settings = new NpgsqlConnectionStringBuilder
 {
@@ -34,17 +38,6 @@ var settings = new NpgsqlConnectionStringBuilder
 };
 await using var db = new NpgsqlConnection(settings.ConnectionString);
 await db.OpenAsync();
-await using var schema = new NpgsqlCommand("""
-    CREATE TABLE users(id serial PRIMARY KEY, username varchar(50) UNIQUE NOT NULL,
-        email varchar(100) UNIQUE NOT NULL, password_hash text NOT NULL, created_at timestamp DEFAULT now());
-    CREATE TABLE document_transfers(id serial PRIMARY KEY, sender_id int REFERENCES users,
-        receiver_id int REFERENCES users, original_file_name varchar(255), stored_file_name varchar(255) UNIQUE,
-        file_size bigint, document_hash text, encrypted_aes_key text, aes_nonce text, aes_tag text,
-        status varchar(30) DEFAULT 'Sent', created_at timestamp DEFAULT now(), CHECK(sender_id <> receiver_id));
-    CREATE TABLE blockchain_blocks(id serial PRIMARY KEY, transfer_id int REFERENCES document_transfers ON DELETE CASCADE,
-        document_hash text, action varchar(30), previous_hash text, block_hash text UNIQUE, created_at timestamp DEFAULT now());
-    """, db);
-await schema.ExecuteNonQueryAsync();
 string migrations = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../Server/Migrations"));
 foreach (string path in Directory.GetFiles(migrations, "*.sql").Order())
 {
@@ -52,12 +45,14 @@ foreach (string path in Directory.GetFiles(migrations, "*.sql").Order())
     await migration.ExecuteNonQueryAsync();
 }
 
+await RestoreChecks.CheckInitialization(settings.ConnectionString, populated: false);
 var directory = Directory.CreateTempSubdirectory("sd-files-");
 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(360));
 var cert = TlsChecks.Certificate();
 Environment.SetEnvironmentVariable("SD_TLS_PIN", cert.GetCertHashString(HashAlgorithmName.SHA256));
+byte[] testKey = RandomNumberGenerator.GetBytes(32);
 var server = new ServerSocket(settings.ConnectionString, directory.FullName,
-    new ServerKeyProtector(RandomNumberGenerator.GetBytes(32)), 0, TimeSpan.FromSeconds(35), cert);
+    new ServerKeyProtector(testKey), 0, TimeSpan.FromSeconds(35), cert);
 Task running = server.StartAsync(stop.Token);
 var client = new ClientSocket(server.Port);
 Task<string> Send(object request) => client.SendAsync(JsonSerializer.Serialize(request), stop.Token);
@@ -235,10 +230,19 @@ try
     var attempts = await Task.WhenAll(Send(resetRequest), Send(resetRequest));
     Check(reset != null && attempts.Count(x => Status(x) == 200) == 1, "reset code consumed once");
     Check(Status(await Send(new { action = "session", sessionToken = charlie })) == 401, "reset revokes session");
-    using var downloads = new DownloadTicketStore();
+    using var downloads = new DownloadTicketStore(ticketClock);
     var link = downloads.CreateTicket(plain, "file.bin", "1", sender, transferId);
     Check(!downloads.TryTakeTicket(link, "2", receiver, out _) && !downloads.TryTakeTicket(link, "1", receiver, out _) &&
         downloads.TryTakeTicket(link, "1", sender, out _) && !downloads.TryTakeTicket(link, "1", sender, out _), "download ticket ownership");
+    var oldLink = downloads.CreateTicket(plain, "file.bin", "1", sender, transferId);
+    ticketClock.Now = ticketClock.Now.AddMinutes(5);
+    Check(!downloads.TryTakeTicket(oldLink, "1", sender, out _), "download expires at five minutes");
+    for (int i = 0; i < 10; i++) downloads.CreateTicket([1], "file.bin", "1", sender, transferId);
+    try { downloads.CreateTicket([1], "file.bin", "1", sender, transferId); throw new Exception("Owner limit exceeded"); }
+    catch (InvalidOperationException) { }
+    downloads.Discard("1", transferId);
+    var fresh = downloads.CreateTicket([1], "file.bin", "1", sender, transferId);
+    Check(downloads.TryTakeTicket(fresh, "1", sender, out _), "per-owner ticket quota and deletion cleanup");
     var retry = new { action = "mark_verified", sessionToken = receiver, transferId, requestId = Guid.NewGuid(),
         timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
     Check(Status(await Send(retry)) == 200 && Status(await Send(retry)) == 409 &&
@@ -281,10 +285,20 @@ try
     Check(!File.Exists(target) && (long)(await count.ExecuteScalarAsync())! == 4 &&
         Status(await Delete(receiver, transferId)) == 404 && (await Download(receiver)).EncryptedBytes.Length == 0,
         "SQL DELETE and retry after releasing file");
+    var inFlight = client.DownloadDocumentAsync(JsonSerializer.Serialize(new {
+        action = "download_document", sessionToken = receiver, transferId = ids[2]
+    }), stop.Token);
     var race = await Task.WhenAll(Delete(receiver, ids[2]), Delete(receiver, ids[2]),
         Send(new { action = "mark_verified", sessionToken = receiver, transferId = ids[2] }));
     Check(race.Take(2).Select(Status).Order().SequenceEqual(new[] { 200, 404 }) && Status(race[2]) is 200 or 404,
         "concurrent deletion and verification");
+    var competingDownload = await inFlight;
+    Check(Status(competingDownload.MetadataJson) switch {
+        200 => competingDownload.EncryptedBytes.SequenceEqual(encrypted.EncryptedBytes),
+        404 => competingDownload.EncryptedBytes.Length == 0,
+        _ => false
+    }, "concurrent download and deletion");
+    await server.Handler.Storage.RetryAsync(stop.Token);
     foreach (string participant in new[] { sender, receiver, outsider })
     {
         var events = Parse(await Send(new { action = "get_history", sessionToken = participant }));
@@ -314,6 +328,29 @@ try
     Check(Status(await Send(change with { password = password })) == 403 && Status(await Send(change)) == 200 &&
         Status(await Send(new { action = "session", sessionToken = outsider })) == 401, "change password verifies and revokes");
     await BrowserFlow.Run(server.Port, password, stop.Token);
+    var durable = Parse(await Send(new { action = "login", username = "alpha", password })).GetProperty("sessionToken").GetString()!;
+    var recipient = Parse(await Send(new { action = "login", username = "bravo", password })).GetProperty("sessionToken").GetString()!;
+    foreach (int size in new[] { 1, 25 * 1024 * 1024 })
+    {
+        byte[] input = RandomNumberGenerator.GetBytes(size);
+        var body = DocumentCrypto.Encrypt(input);
+        var header = JsonSerializer.Serialize(new {
+            action = "send_document", sessionToken = durable, receiverId, originalFileName = "boundary.bin",
+            fileSize = size, confirmed = true, documentHash = body.DocumentHash, aesKey = body.AesKeyBase64,
+            aesNonce = body.NonceBase64, aesTag = body.TagBase64
+        });
+        using var stream = new MemoryStream(body.EncryptedBytes);
+        var uploaded = Parse(await client.SendDocumentAsync(header, stream, size, stop.Token));
+        var id = uploaded.GetProperty("transferId").GetInt32();
+        var downloaded = await client.DownloadDocumentAsync(JsonSerializer.Serialize(new {
+            action = "download_document", sessionToken = recipient, transferId = id
+        }), stop.Token);
+        Check(body.EncryptedBytes.SequenceEqual(downloaded.EncryptedBytes) &&
+            Status(await Send(new { action = "mark_verified", sessionToken = recipient, transferId = id })) == 200,
+            $"upload, download and verify {size} bytes");
+    }
+    await RestoreChecks.CheckInitialization(settings.ConnectionString, populated: true);
+    await RestoreChecks.Run(settings, migrations, directory, testKey, durable, stop.Token);
 }
 finally
 {

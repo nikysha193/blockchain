@@ -50,10 +50,10 @@ public class ApiHandler
                 JsonSerializer.Serialize(new { success = true, status = 200, userId = session.UserId, language = session.Language, dark = session.Dark });
         }
 
-        if (action == "login") return await auth.LoginAsync(data);
+        if (action == "login") return await auth.LoginAsync(data, cancellation);
         if (action == "register") return await auth.RegisterAsync(data);
         if (action is "forgot_password_request" or "forgot_password_verify" or "forgot_password_reset")
-            return await recovery.HandleAsync(action, data);
+            return await recovery.HandleAsync(action, data, cancellation);
 
         if (action is not ("get_users" or "get_inbox" or "get_sent" or "get_history" or "mark_verified" or "delete_document" or "get_account" or "save_settings" or "change_password"))
             return AuthService.Reply(400, "Unknown action");

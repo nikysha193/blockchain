@@ -157,7 +157,7 @@ public class ServerSocket
         await wire.WriteJsonAsync(response);
     }
 
-    private static string GetDocumentsDirectory()
+    internal static string GetDocumentsDirectory()
     {
         // В development пытаемся найти
         // реальную папку проекта Server,

@@ -10,7 +10,7 @@
 @inject NavigationManager NavigationManager
 
 <SessionGuard />
-<PageTitle>Blockchain History</PageTitle>
+<PageTitle>@L("Blockchain History", "История блоков", "היסטוריית בלוקים")</PageTitle>
 
 
 <div class="page @Theme" dir="@Direction" lang="@Language">
@@ -96,7 +96,7 @@
                             </strong>
 
                             <span>
-                                @block.Action
+                                @Label(block.Action)
                             </span>
 
                         </div>
@@ -372,8 +372,7 @@
                 !response.Success)
             {
                 message =
-                    response?.Message
-                    ?? "Could not load blockchain.";
+                    L("Could not load blockchain.", "Не удалось загрузить историю.", "טעינת ההיסטוריה נכשלה.");
 
                 return;
             }
@@ -391,7 +390,7 @@
         catch
         {
             message =
-                "Could not connect to Server.";
+                ConnectionError;
         }
 
         finally

@@ -21,7 +21,8 @@ internal sealed class DocumentService(DocumentRepository repository, DocumentSto
             name.IndexOfAny(['/', '\\', ':']) >= 0 || name.Any(char.IsControl)) return false;
 
         string stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
-        return stem is not ("CON" or "PRN" or "AUX" or "NUL") &&
+        return stem is not ("" or "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$") &&
+            !name.Any(ch => ch is >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069') &&
             !(stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) &&
               "123456789¹²³".Contains(stem[3]));
     }
@@ -45,7 +46,7 @@ internal sealed class DocumentService(DocumentRepository repository, DocumentSto
             return Error(400, "Invalid document metadata");
 
         Analysis analysis = Analysis.FromRequest(data);
-        if (data.TryGetProperty("analysis", out _) && analysis.NeedsConfirmation &&
+        if (analysis.NeedsConfirmation &&
             (!data.TryGetProperty("confirmed", out var flag) || flag.ValueKind != JsonValueKind.True))
             return Error(400, "Confirmation required");
 
@@ -111,13 +112,25 @@ internal sealed class DocumentService(DocumentRepository repository, DocumentSto
             return;
         }
 
+        if (!SafeName(result.OriginalFileName))
+        {
+            await wire.WriteJsonAsync(Error(400, "Invalid stored document name"));
+            return;
+        }
         string path = storage.PathFor(result.StoredFileName);
         if (!File.Exists(path))
         {
             await wire.WriteJsonAsync(Error(404, "Encrypted file not found"));
             return;
         }
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
+        FileStream input;
+        try { input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true); }
+        catch (FileNotFoundException)
+        {
+            await wire.WriteJsonAsync(Error(404, "Document no longer available"));
+            return;
+        }
+        await using var file = input;
         if (file.Length is <= 0 or > FrameConnection.DownloadLimit || file.Length != result.FileSize)
         {
             await wire.WriteJsonAsync(Error(500, "Invalid stored file size"));

@@ -8,9 +8,13 @@ public sealed class DownloadTicketStore : IDisposable
 {
     private readonly Dictionary<string, DownloadTicketData> tickets = new();
     private readonly Timer cleanup;
+    private readonly TimeProvider clock;
 
-    public DownloadTicketStore()
+    public DownloadTicketStore() : this(TimeProvider.System) { }
+
+    internal DownloadTicketStore(TimeProvider clock)
     {
+        this.clock = clock;
         cleanup = new Timer(_ => Sweep(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
 
@@ -24,7 +28,7 @@ public sealed class DownloadTicketStore : IDisposable
                 tickets.Values.Count(x => x.Owner == owner) >= 10)
                 throw new InvalidOperationException("Download queue full or invalid owner");
             string id = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            tickets.Add(id, new(fileBytes.ToArray(), Path.GetFileName(fileName), owner, session, transferId, DateTimeOffset.UtcNow.AddMinutes(5)));
+            tickets.Add(id, new(fileBytes.ToArray(), Path.GetFileName(fileName), owner, session, transferId, clock.GetUtcNow().AddMinutes(5)));
             return id;
         }
     }
@@ -58,7 +62,8 @@ public sealed class DownloadTicketStore : IDisposable
     {
         lock (tickets)
         {
-            foreach (var item in tickets.Where(x => x.Value.Until <= DateTimeOffset.UtcNow).ToArray())
+            var now = clock.GetUtcNow();
+            foreach (var item in tickets.Where(x => x.Value.Until <= now).ToArray())
             {
                 Array.Clear(item.Value.FileBytes);
                 tickets.Remove(item.Key);

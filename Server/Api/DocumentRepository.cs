@@ -223,16 +223,16 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
     {
         if (id <= 0) return Reply(400, "Invalid id");
         await using var db = new NpgsqlConnection(connectionString);
-        await db.OpenAsync();
-        await using var tx = await db.BeginTransactionAsync();
+        await db.OpenAsync(cancellation);
+        await using var tx = await db.BeginTransactionAsync(cancellation);
         if (!await SessionStore.LockValidAsync(db, tx, token)) return Reply(401, "Session expired");
         await using var select = new NpgsqlCommand("""
             SELECT status,document_hash,stored_file_name,file_size,encrypted_aes_key,aes_nonce,aes_tag FROM document_transfers WHERE id=@id AND receiver_id=@user FOR UPDATE
             """, db, tx);
         select.Parameters.AddWithValue("id", id);
         select.Parameters.AddWithValue("user", user);
-        await using var reader = await select.ExecuteReaderAsync();
-        if (!await reader.ReadAsync()) return Reply(404, "Document not found");
+        await using var reader = await select.ExecuteReaderAsync(cancellation);
+        if (!await reader.ReadAsync(cancellation)) return Reply(404, "Document not found");
         string hash = reader.GetString(1);
         if (!await CheckContentAsync(reader.GetString(2), reader.GetInt64(3), hash, reader.GetString(4),
             reader.GetString(5), reader.GetString(6), cancellation))
@@ -241,8 +241,9 @@ internal sealed class DocumentRepository(string connectionString, SessionStore s
         await reader.CloseAsync();
         await using var update = new NpgsqlCommand("UPDATE document_transfers SET status='Verified' WHERE id=@id", db, tx);
         update.Parameters.AddWithValue("id", id);
-        await update.ExecuteNonQueryAsync();
+        await update.ExecuteNonQueryAsync(cancellation);
         await BlockchainService.AddBlockchainBlockAsync(db, tx, id, hash, "VERIFIED");
+        cancellation.ThrowIfCancellationRequested();
         await tx.CommitAsync();
         return Reply(200, "Document verified");
     }

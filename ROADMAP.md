@@ -1,64 +1,15 @@
 # ROADMAP.md — Secure Documents
 
-## v1.7.0-beta.9 · 30.12.2026
+## Состояние на 30.12.2026
 
-Добавлены личный кабинет и сохранение языка и темы в PostgreSQL. Для смены пароля требуется текущий пароль, сессия отзывается. Миграция 006_preferences.sql проверена в отдельном кластере. Tests/Run.ps1 -WithOllama прошёл, включая два профиля Edge, мобильную ширину настроек, русский и иврит с RTL, все маршруты, подтверждение HIGH и его сброс при замене документа. Локальный транспорт почты проверен с тестовым письмом. Внешняя доставка SMTP ожидает конфигурацию и тестовый адрес. Это локальная beta.
+Локальная main дошла до **v1.7.0-rc.1**. В [STATUS.md](STATUS.md) перечислены результаты и все 68 задач. Из 66 активных закрыты 63 (95,5%). [TODO.md](TODO.md) сохраняет детальные критерии, [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) — историю этапов.
 
+1. Кандидат прошёл проверку в изолированной среде. Перед обновлением рабочей базы подготовить свежий согласованный снимок и пройти [инструкцию](README.md).
+2. Проверить реальную доставку на согласованный адрес через SMTP. Отдельно завершить проверку интерфейса после снятия ограничения на дизайн.
+3. Провести приёмку с автором и повторить регрессии на окончательной версии. Затем обновить версии проектов и создать стабильный тег v1.7.0.
+4. Публиковать main и теги только после отдельного разрешения автора. Школьная тетрадь отложена.
 
-## v1.7.0-beta.8 · 29.12.2026
-
-Tests/Run.ps1 -WithOllama прошёл на qwen3:1.7b. Синтетические паспорт и счёт дали HIGH. Проверены некорректная схема и неизвестные значения, ограничение DOCX, отмена, отсутствие модели через тестовый обработчик, принудительное подтверждение в Edge для неподдерживаемого формата, запись и чтение категорий. 005_analysis.sql хранит только разрешённые коды. Модель советует, сервер ей не доверяет. Данные свыше 4 МиБ или 12 000 символов не получают автоматический LOW.
-
-При смене файла отменяется предыдущий анализ. Полноценная проверка OCR, PDF и произвольных языков не заявлена.
-
-
-## v1.7.0-beta.7 · 29.12.2026
-
-004_audit.sql заменяет FK к передаче независимой историей transfer_audit. DELETE доступен только получателю. Передача исчезает из Inbox и Sent, имя и участники остаются в истории. Событие DELETED и очередь удаления файла фиксируются одной транзакцией. Обработчик повторяет удаление при старте и раз в минуту. Перед VERIFIED сервер проверяет размер, GCM и SHA-256. Сборка и полный тест на отдельном кластере прошли, включая повреждённый файл, изменение блока, отказ посторонним, параллельное удаление и подтверждение, повтор после удержания файла, приватную историю и удаление в Edge.
-
-Миграция рабочей базы не запускалась. До отката используйте согласованную резервную копию. Физическое стирание данных с носителя не гарантируется.
-
-
-## v1.7.0-beta.6 · 29.12.2026
-
-ApiHandler распределяет команды. UserRepository, AuthService, PasswordResetService, DocumentRepository, DocumentService и BlockchainService разделены. Общие модели ответа вынесены из Razor в ClientCSharp/Network/Responses.cs. SessionGuard обновляет состояние открытых защищённых вкладок. Формула хеша сохранена. Сборки без предупреждений, Tests/Run.ps1 прошёл после переноса моделей.
-
-Следующая миграция должна заменить каскадную связь на независимую историю.
-
-
-## v1.7.0-beta.5 · 29.12.2026
-
-Проверены границы BCrypt, дубликаты, пять ошибок и восстановление входа через пять минут, повторная выдача кода через минуту, три общие попытки, истечение через десять минут, одноразовость и смена пароля. Доставка проверена через тестовый обработчик. Добавлены режимы локального почтового каталога и SMTP с STARTTLS. Сборки и полный предыдущий набор Tests/Run.ps1 прошли.
-
-Ограничители действуют в одном процессе. Доставка до внешнего ящика ещё не проверена.
-
-
-## v1.7.0-beta.4 · 29.12.2026
-
-По решению автора одна активная сессия хранится в PostgreSQL. Срок 30 минут, с «Запомнить меня» до 7 дней. Миграция 002_sessions.sql протестирована на отдельной базе. Сборки и Tests/Run.ps1 прошли, включая новый экземпляр хранилища, повторный вход, отзыв при выходе и сбросе пароля, чужой билет, повтор requestId, просроченное время, POST и antiforgery в Edge. Все проверки TLS и передачи повторены.
-
-Открытые вкладки требуют дополнительной проверки обновления состояния. Рабочая БД не мигрировала.
-
-
-## v1.7.0-beta.3 · 29.12.2026
-
-Протокол всех команд переведён на SslStream с закреплением SHA-256 самоподписанного сертификата localhost. Скрипт Setup-Tls.ps1 и README.md описывают установку и смену. Порт доступен только локально. Сборки и Tests/Run.ps1 прошли, включая отказ открытого TCP, неверного отпечатка, имени и срока, запись байтов под TLS на синтетическом сообщении, проверку двух браузерных профилей и регрессии beta.2. Браузерный тест использует HTTP на loopback и отдельный тестовый сертификат для TCP. Личное хранилище сертификатов пользователя не настраивалось.
-
-Следующий этап — срок сессий, отзыв, проверка билетов и защита от повторов.
-
-
-## v1.7.0-beta.2 · 29.12.2026
-
-Сборка обоих проектов и Tests/Run.ps1 прошли. Два отдельных профиля Edge вошли, отправили, проверили и скачали синтетический файл через Blazor, повторная ссылка дала 404. PostgreSQL 17 в отдельном кластере. Проверены конкурирующий сброс, прерывание загрузки, параллельные клиенты и VERIFIED. При имитации потери ответа после настоящих COMMIT и ROLLBACK сервер проверил запись под блокировкой на новом соединении. При недоступности БД файл сохраняется до ручной сверки. Тесты не меняют рабочую БД. Объём очереди расшифрованных файлов ограничен 128 МиБ и 256 билетами. Сведения ниже о незавершённых проверках beta.2 относятся к предыдущему состоянию.
-
-Далее TLS на обоих концах. Задачи вне тестового контура остаются открыты, включая проверку восстановления отдельной копии и ресурсных ограничений. Доставка кода пока проверена только с тестовым получателем. Консольный вывод секретов удалён.
-
-
-## Обновление 29.12.2026
-
-Этап 1 в работе. Локальные изменения beta.2 обнаружены во всех четырёх файлах и дополнены. Сборки и изолированный интеграционный тест пройдены. Подробности и оставшиеся проверки приведены в TODO.md. Тег не создан. Перед beta.3 проверить браузерный сценарий и восстановление после неопределённого COMMIT.
-
-Актуальность: 29.12.2026. План согласован в переписке после отчёта учителя. Номера beta.2–beta.9, RC и stable — предложенная последовательность, не опубликованные релизы. Проверить Git прежде чем назначать новые номера. TODO.md — детальная рабочая очередь. Все пункты школьного ספר / מחברת пока исключены из активной разработки.
+Ниже сохранены критерии этапов. Предложения и описания исходных проблем относятся к моменту составления плана. Актуальные результаты приведены в статусе и в отмеченных пунктах.
 
 ## 1. История версий
 
@@ -80,7 +31,7 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 | v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.8 | AI Integration | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.9 | User Experience (Account/Settings/Email) | Проверено локально, внешнее письмо ожидает проверки |
-| v1.7.0-rc.1 | Release Candidate: regression, clean install | План |
+| v1.7.0-rc.1 | Release Candidate | Локальные сборки, миграции, восстановление и регрессии пройдены. Внешнее письмо и приёмка остаются открытыми. |
 | v1.7.0 | Stable | Только при прохождении критериев ниже. |
 
 В beta.1 версия была 1.6.0, локально обновлена до 1.7.0-beta.2. Согласовать Version с выпускаемым релизом перед tag, не менять net9.0. Если новые крупные изменения выйдут за рамки этого цикла, обсудить следующий minor (например 1.8.0), не наращивать beta бесконечно. Не менять теги прошлого.
@@ -91,11 +42,11 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 - [x] Архив текущего HEAD получен и проверен.
 - [x] Server и ClientCSharp успешно собраны у автора (EnableProjectDataOnBuild=false).
 - [x] Ollama CLI и анализ в интерфейсе проверены; зафиксированы LOW вместо HIGH и сырые значения в output.
-- [x] pg_dump backup создан и оглавление pg_restore --list читается; полное восстановление не проверялось.
-- [ ] Подтвердить отдельный backup Documents + master key и согласованность по времени с БД; автор не прислал результаты. Не загружать их в Git/чат. Перед миграциями делать свежий согласованный backup.
+- [x] Временная БД восстановлена из архива до beta.2. Миграции и проверка цепочки прошли.
+- [x] Имена и размеры всех трёх файлов в копии совпали с БД. Проверен только размер ключа. Для рабочего обновления нужен свежий согласованный снимок.
 - [x] Сверить рабочее состояние в Codex, включая установку beta.2, вновь проверить сборку и diff.
 
-## 3. Этап 1 — beta.2: многопоточность/стабильность (текущий)
+## 3. Этап 1 — beta.2: многопоточность/стабильность
 
 **Зачем:** учитель требует multi-client и использование Thread/Task.Run; один зависший клиент не должен блокировать сервер. Обязательное требование коммуникации и OS. Подготовленный патч уже реализует часть задач, но не доказал работоспособность.
 
@@ -107,13 +58,13 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 - [x] Проверка действительного token сразу по metadata до записи/приёма body, согласованная реакция клиента при отказе. Уточнить протокол upload preflight, проверить лимиты и частичный I/O. Не ломать старые функции из-за раннего закрытия socket.
 - [x] Обеспечить сохранение committed .enc при потере ответа, cleanup uncommitted partial files, recovery при неопределённом результате commit. Защита от concurrent mark_verified и duplicate blocks должна быть до включения параллельности.
 - [x] Проверка сборок, два независимых клиента одновременно, idle client, interrupted upload, параллельная отправка/проверка/сессии/цепочка, regression функций и unsuccessful auth.
-- [ ] Commit, tag beta.2, push/merge в main после проверок и разрешения. Подойдёт `feat: support concurrent TCP clients and network timeouts`. Дополнительный файл/правка вне исходного ZIP обоснованы результатами ревью, не делать beta.2 «готовой» только по наличию Task.Run.
+- [x] Коммит 13a514a и тег v1.7.0-beta.2 входят в локальную main. Публикация отложена.
 
 **Готово когда:** сессии и журнал согласованы при одновременных действиях, один зависший клиент не блокирует остальных, разрыв не оставляет битых данных, права работают, оба build и тесты пройдены.
 
 ## 4. Этап 2 — beta.3: TLS Secure Transport
 
-**Зачем:** AES ciphertext сейчас передаётся вместе с ключом, а login/password/sessionToken идут в открытом TCP. На текущем клиенте трафик локален, но сервер baseline слушает Any; внешний доступ оставляем закрытым до TLS. Учитель требует шифровать транспорт.
+В beta.1 при передаче документов и входе отсутствовал TLS. С beta.3 все команды и файлы передаются по TLS только через loopback.
 
 **Решение:** стандартный SslStream (не придумывать RSA/DH protocol), Socket -> NetworkStream -> SslStream. Сертификат сервера (dev self-signed или доверенный) с private key вне Git, строгая validation (предложено SHA-256 pin / thumbprint доверенного сертификата или доверенная CA+hostname/назначение/срок), управляемая конфигурация. Никакого callback возвращающего true на любой сертификат. Не путать server TLS auth с пользовательским token или обязательным mTLS — mutual cert auth пока не согласована. Согласовать как безопасно provision/rotate pin. TLS для всех 12 команд и обоих binary frames; сохранить big-endian framing и limits. Отдельно защитить Browser->Blazor HTTPS в необходимых окружениях.
 - [x] Сертификаты и конфигурация, .gitignore/local secret store, TLS handshake/timeout/validation; отказ от plaintext и bad cert.
@@ -125,12 +76,12 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 
 ## 5. Этап 3 — beta.4: Session Security
 
-**Решения из плана:** CSPRNG 32 bytes token, срок действия (в отчёте пример 30 минут; согласовать idle/absolute, RememberMe), отзыв при Logout, политика одного активного session на account (новый login отзывает предыдущий) предложена, не обязательная политика учителя. Предлагаемая persistence: DB sessions с хешами токенов, user ID, issued/expires/revoked, atomic single-session policy; либо явный re-login при restart. Подтвердить модель с автором перед реализацией, но не оставлять вечную cookie с мёртвым backend session.
-- [ ] LoginTicket TTL/cleanup/bounded; корректное one-time consume. Backend session validity по всем защищённым actions. Cookie security/expiry/Remember Me/SignalR auth state after revoke; stale cookie -> login и разумное сообщение.
+Выбрана одна действующая сессия на пользователя в PostgreSQL. Повторный вход отзывает предыдущую. Срок абсолютный, 30 минут или 7 дней с сохранением входа.
+- [x] LoginTicket TTL/cleanup/bounded; корректное one-time consume. Backend session validity по всем защищённым actions. Cookie security/expiry/Remember Me/SignalR auth state after revoke; stale cookie -> login и разумное сообщение.
 - [x] logout command -> RemoveSession/revoke server-side -> SignOut cookie; HTTP POST + antiforgery; UI обновить все logout links. Password reset/change отзывает сессии.
 - [x] DownloadTicket owner UserId + session, expiry atomic consume; посторонний/старый token не может скачать или испортить ticket владельца.
 - [x] Replay после TLS: requestId уникален, UTC timestamp bounded skew (учитель предлагает 30s); atomic server-side dedup scoped to auth session/action, ограниченный TTL/store, idempotency для state-changing send/verify/delete, корректный retry при потерянном response. Timestamp alone недостаточно; украденный новый token не нейтрализуется nonce.
-- [ ] Тесты old/wrong/expired/revoked/restart/duplicate login, CSRF logout, cross-user tickets, duplicate requests, параллельные действия и регрессии. Commit/tag beta.4.
+- [x] Тесты old/wrong/expired/revoked/restart/duplicate login, CSRF logout, cross-user tickets, duplicate requests, параллельные действия и регрессии. Commit/tag beta.4.
 
 ## 6. Этап 4 — beta.5: Authentication Security
 
@@ -143,7 +94,7 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 
 Разделение ApiHandler God-class (SQL, auth, blockchain, recovery, documents). Делать малыми переносами с regression и сохранением wire contract, не переписывать все файлы одновременно.
 - [x] UserRepository, DocumentRepository, BlockchainService; AuthService, PasswordResetService, DocumentService по мере необходимости. ApiHandler остаётся dispatch/response composition. Shared DTOs (возможно общий небольшой проект моделей, если оправдан). Общие validation/protocol constants. Dependency injection/constructor ownership.
-- [ ] Контролируемые DB connections/transactions/resource cleanup, обработка исключений и безопасные логи. Убрать повторяющиеся DTO из Razor, не смешивать UI state с SQL.
+- [x] Контролируемые DB connections/transactions/resource cleanup, обработка исключений и безопасные логи. Убрать повторяющиеся DTO из Razor, не смешивать UI state с SQL.
 - [x] Добавить тесты на изолированные сервисы, сохранение совместимости старых данных/crypto/chain. Commit/tag beta.6.
 
 ## 8. Этап 6 — beta.7: Document Management / реальный DELETE / Blockchain
@@ -152,7 +103,7 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 - [x] Получить настоящее DDL; спроектировать reversible migration. Текущая FK blockchain_blocks.transfer_id -> document_transfers и History JOIN запрещают наивный DELETE или CASCADE. Сохранить оригинальный transferId/hash/timestamp/block hashes и доступ участника к истории после удаления (отдельный immutable transfer audit snapshot/tombstone с metadata+ACL либо эквивалент, не удалять blocks). Не переписывать hash formula существующих блоков.
 - [x] Server action delete_document, authorization receiverId (sender/third-party cannot), подтверждение UI и ясная семантика Sent: удаляется ли передача для обеих сторон, что остаётся в истории. Domain transaction + audit action DELETED + настоящий DELETE; внешний filesystem не ACID вместе с PostgreSQL — безопасный quarantine/pending cleanup/worker и идемпотентность, согласовать crash recovery. Не утверждать, что физическое удаление гарантирует secure erase SSD.
 - [x] Защита от racing download/verify/delete, транзакционная проверка статуса/ownership. Mark_verified: серверная верификация GCM+SHA-256 сохранённого ciphertext с доступным защищённым ключом (сервер может это сделать), не доверять client claim; фиксировать корректную семантику события (не доказывает, что получатель прочитал документ). Сделать idempotent.
-- [ ] Tests old-chain integrity, new DELETED, history participant visibility, unauthorized/duplicate deletion, failure during cleanup, concurrent download/delete, corrupted file/block. Без реальных пользовательских данных. Commit/tag beta.7.
+- [x] Tests old-chain integrity, new DELETED, history participant visibility, unauthorized/duplicate deletion, failure during cleanup, concurrent download/delete, corrupted file/block. Без реальных пользовательских данных. Commit/tag beta.7.
 
 ## 9. Этап 7 — beta.8: AI Integration
 
@@ -170,10 +121,11 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 
 ## 11. Этап 9 — RC и стабильная версия
 
-- [ ] Remove unused template files Counter, Weather, NavMenu, Server.http, OpenAPI package после dependency check; убрать жёсткие user-specific paths; comments English/Hebrew.
-- [ ] Технический README (архитектура, требования, .NET9/PostgreSQL/Ollama, migrations, example config без секретов, сертификат setup, запуск/ports, backups, tests, ограничения, прозрачные security claims); reproducible clean setup (не школьная тетрадь).
-- [ ] Зафиксировать версии, .gitignore, migration/init scripts, test results. Проверить отсутствие секретов в tracked/staged files, configs/master/cert/docs/backups outside Git; dependency review.
-- [ ] Провести весь чеклист TODO; test install on clean DB + isolated copies; verify restore, recovery, end-to-end demo. Никаких выдуманных PASS или процентов.
+- [x] Remove unused template files Counter, Weather, NavMenu, Server.http, OpenAPI package после dependency check; убрать жёсткие user-specific paths; comments English/Hebrew.
+- [x] Технический README (архитектура, требования, .NET9/PostgreSQL/Ollama, migrations, example config без секретов, сертификат setup, запуск/ports, backups, tests, ограничения, прозрачные security claims); reproducible clean setup (не школьная тетрадь).
+- [x] Зафиксировать версии, .gitignore, migration/init scripts, test results. Проверить отсутствие секретов в tracked/staged files, configs/master/cert/docs/backups outside Git; dependency review.
+- [x] Пройдены локальные сборки, проверка чистой схемы, восстановление тестового набора и старой копии, два клиента и регрессии.
+- [ ] Закрыть оставшиеся проверки приёмки по TODO.md и STATUS.md.
 - [ ] RC v1.7.0-rc.1, пользователь проверяет. Стабильный v1.7.0 только после полного regression и обязательных критериев. main синхронизирована для учителя.
 - [ ] После технического завершения, если автор попросит, вернуться к школьному ספר הפרויקט и дизайн-финализации; это отдельный workstream, не путать с README.
 

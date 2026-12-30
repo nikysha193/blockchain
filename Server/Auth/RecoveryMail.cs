@@ -11,6 +11,9 @@ internal static class RecoveryMail
     internal static Task TestPickupAsync(string directory) =>
         SendAsync("mailbox@example.invalid", "Secure Documents local delivery test.", directory);
 
+    internal static Task TestSmtpAsync(string address) =>
+        SendAsync(address, "Secure Documents mail delivery test. No action is required.", null);
+
     private static async Task SendAsync(string email, string body, string? pickup)
     {
         string? host = Environment.GetEnvironmentVariable("SD_SMTP_HOST");

@@ -16,12 +16,12 @@ internal sealed class PasswordResetService(UserRepository users, TimeProvider cl
 
     private byte[] Digest(string code) => HMACSHA256.HashData(key, Encoding.ASCII.GetBytes(code));
 
-    public async Task<string> HandleAsync(string action, JsonElement data)
+    public async Task<string> HandleAsync(string action, JsonElement data, CancellationToken cancellation = default)
     {
         string email = Field(data, "email").Trim();
         string invalid = Reply(400, "Invalid or expired code");
         if (!ValidEmail(email)) return invalid;
-        await gate.WaitAsync();
+        await gate.WaitAsync(cancellation);
         try
         {
             var now = clock.GetUtcNow();

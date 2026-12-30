@@ -20,7 +20,7 @@
 @inject NavigationManager NavigationManager
 
 <SessionGuard />
-<PageTitle>Send Document</PageTitle>
+<PageTitle>@L("Send Document", "Отправка документа", "שליחת מסמך")</PageTitle>
 
 
 <div class="send-page @Theme" dir="@Direction" lang="@Language">
@@ -163,7 +163,7 @@
                         else if (aiResult != null)
                         {
                             <span class="sensitivity @SensitivityClass">
-                                @aiResult.Sensitivity
+                                @Label(aiResult.Sensitivity)
                             </span>
                         }
 
@@ -186,7 +186,7 @@
                                 </span>
 
                                 <strong>
-                                    @aiResult.DocumentType
+                                    @Label(aiResult.DocumentType)
                                 </strong>
                             </div>
 
@@ -208,7 +208,7 @@
                                         @foreach (var item in aiResult.Categories)
                                         {
                                             <li>
-                                                @item
+                                                @Label(item)
                                             </li>
                                         }
                                     </ul>
@@ -1231,8 +1231,7 @@
                 !response.Success)
             {
                 statusMessage =
-                    response?.Message
-                    ?? "Could not load users.";
+                    L("Could not load users.", "Не удалось получить список получателей.", "לא ניתן לטעון את רשימת הנמענים.");
 
                 return;
             }
@@ -1246,7 +1245,7 @@
         catch
         {
             statusMessage =
-                "Could not connect to Server.";
+                ConnectionError;
         }
 
         finally
@@ -1280,7 +1279,7 @@
         IBrowserFile file = eventArgs.File;
         if (file.Size is <= 0 or > MaxFileSize)
         {
-            statusMessage = "Select a non-empty file up to 25 MiB.";
+            statusMessage = L("Select a non-empty file up to 25 MiB.", "Выберите непустой файл до 25 МиБ.", "בחרו קובץ שאינו ריק בגודל של עד 25 MiB.");
             analysisWork = null;
             return;
         }
@@ -1332,6 +1331,11 @@
         }
 
 
+        if (!FileSlots.Wait(0))
+        {
+            statusMessage = L("Two transfers are in progress. Try again shortly.", "Уже идут две передачи. Попробуйте позже.", "שתי העברות מתבצעות. נסו שוב בקרוב.");
+            return;
+        }
         sending =
             true;
 
@@ -1358,17 +1362,8 @@
                 );
 
 
-            using var memoryStream =
-                new MemoryStream();
-
-
-            await fileStream.CopyToAsync(
-                memoryStream
-            );
-
-
-            originalBytes =
-                memoryStream.ToArray();
+            originalBytes = new byte[checked((int)selectedFile.Size)];
+            await fileStream.ReadExactlyAsync(originalBytes);
 
 
             EncryptedDocument encryptedDocument =
@@ -1465,8 +1460,13 @@
                 !response.Success)
             {
                 statusMessage =
-                    response?.Message
-                    ?? "Document could not be sent.";
+                    response?.Status switch
+                    {
+                        400 => L("Check the file name, size and confirmation.", "Проверьте имя, размер файла и подтверждение.", "בדקו את שם הקובץ, גודלו ואישור השליחה."),
+                        401 => L("Sign in again.", "Войдите снова.", "התחברו מחדש."),
+                        404 => L("Recipient unavailable.", "Получатель недоступен.", "הנמען אינו זמין."),
+                        _ => UnconfirmedSend
+                    };
 
                 return;
             }
@@ -1477,7 +1477,7 @@
 
 
             statusMessage =
-                "Document sent securely.";
+                L("Document sent securely.", "Зашифрованный документ отправлен.", "המסמך המוצפן נשלח.");
 
 
             receiverId =
@@ -1493,28 +1493,33 @@
                 "";
         }
 
+        catch (InvalidDataException)
+        {
+            confirmed = false;
+            statusMessage = L("File changed. Select it again.", "Файл изменился. Выберите его снова.", "הקובץ השתנה. בחרו אותו שוב.");
+        }
         catch (CryptographicException)
         {
             statusMessage =
-                "Encryption failed.";
+                L("Encryption failed.", "Не удалось зашифровать документ.", "הצפנת המסמך נכשלה.");
         }
 
         catch (IOException)
         {
             statusMessage =
-                "The file could not be read or sent.";
+                UnconfirmedSend;
         }
 
         catch (SocketException)
         {
             statusMessage =
-                "Could not connect to Server.";
+                UnconfirmedSend;
         }
 
         catch
         {
             statusMessage =
-                "Document could not be sent.";
+                UnconfirmedSend;
         }
 
         finally
@@ -1535,6 +1540,7 @@
             }
 
 
+            FileSlots.Release();
             sending =
                 false;
         }

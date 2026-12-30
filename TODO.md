@@ -1,70 +1,18 @@
 # TODO.md — рабочая очередь и тесты
 
-## v1.7.0-beta.9 · 30.12.2026
+## Кандидат v1.7.0-rc.1 · 30.12.2026
 
-Добавлены личный кабинет и сохранение языка и темы в PostgreSQL. Для смены пароля требуется текущий пароль, сессия отзывается. Миграция 006_preferences.sql проверена в отдельном кластере. Tests/Run.ps1 -WithOllama прошёл, включая два профиля Edge, мобильную ширину настроек, русский и иврит с RTL, все маршруты, подтверждение HIGH и его сброс при замене документа. Локальный транспорт почты проверен с тестовым письмом. Внешняя доставка SMTP ожидает конфигурацию и тестовый адрес. Это локальная beta.
+Закрыты 63 из 66 активных задач (95,5%). Все 68 идентификаторов, результаты, методика и ограничения собраны в [STATUS.md](STATUS.md). Ниже сохранены исходные требования. Отметки отражают проверку в локальной конфигурации, формулировки о состоянии старого патча относятся к моменту постановки задачи.
 
+Открытые задачи
 
-## v1.7.0-beta.8 · 29.12.2026
+- UX-03. Принять реальное тестовое письмо через настроенный SMTP. Код восстановления проверен с тестовым транспортом. Реквизиты в Git и чат не передавать.
+- UX-04. Завершить визуальную и клавиатурную проверку всех экранов в трёх языках при возвращении к интерфейсу. Статусы, ошибки, категории и подсказки в рабочих разделах переведены.
+- FIN-04. Приёмка автором на целевой машине, итоговая регрессия после последних изменений, стабильная версия и отдельное решение о публикации. Рабочая БД не менялась.
 
-Tests/Run.ps1 -WithOllama прошёл на qwen3:1.7b. Синтетические паспорт и счёт дали HIGH. Проверены некорректная схема и неизвестные значения, ограничение DOCX, отмена, отсутствие модели через тестовый обработчик, принудительное подтверждение в Edge для неподдерживаемого формата, запись и чтение категорий. 005_analysis.sql хранит только разрешённые коды. Модель советует, сервер ей не доверяет. Данные свыше 4 МиБ или 12 000 символов не получают автоматический LOW.
+UX-05 и FIN-05 отложены по просьбе автора. Дизайн и школьная тетрадь не входят в текущий объём.
 
-При смене файла отменяется предыдущий анализ. Полноценная проверка OCR, PDF и произвольных языков не заявлена.
-
-
-## v1.7.0-beta.7 · 29.12.2026
-
-004_audit.sql заменяет FK к передаче независимой историей transfer_audit. DELETE доступен только получателю. Передача исчезает из Inbox и Sent, имя и участники остаются в истории. Событие DELETED и очередь удаления файла фиксируются одной транзакцией. Обработчик повторяет удаление при старте и раз в минуту. Перед VERIFIED сервер проверяет размер, GCM и SHA-256. Сборка и полный тест на отдельном кластере прошли, включая повреждённый файл, изменение блока, отказ посторонним, параллельное удаление и подтверждение, повтор после удержания файла, приватную историю и удаление в Edge.
-
-Миграция рабочей базы не запускалась. До отката используйте согласованную резервную копию. Физическое стирание данных с носителя не гарантируется.
-
-
-## v1.7.0-beta.6 · 29.12.2026
-
-ApiHandler распределяет команды. UserRepository, AuthService, PasswordResetService, DocumentRepository, DocumentService и BlockchainService разделены. Общие модели ответа вынесены из Razor в ClientCSharp/Network/Responses.cs. SessionGuard обновляет состояние открытых защищённых вкладок. Формула хеша сохранена. Сборки без предупреждений, Tests/Run.ps1 прошёл после переноса моделей.
-
-Следующая миграция должна заменить каскадную связь на независимую историю.
-
-
-## v1.7.0-beta.5 · 29.12.2026
-
-Проверены границы BCrypt, дубликаты, пять ошибок и восстановление входа через пять минут, повторная выдача кода через минуту, три общие попытки, истечение через десять минут, одноразовость и смена пароля. Доставка проверена через тестовый обработчик. Добавлены режимы локального почтового каталога и SMTP с STARTTLS. Сборки и полный предыдущий набор Tests/Run.ps1 прошли.
-
-Ограничители действуют в одном процессе. Доставка до внешнего ящика ещё не проверена.
-
-
-## v1.7.0-beta.4 · 29.12.2026
-
-По решению автора одна активная сессия хранится в PostgreSQL. Срок 30 минут, с «Запомнить меня» до 7 дней. Миграция 002_sessions.sql протестирована на отдельной базе. Сборки и Tests/Run.ps1 прошли, включая новый экземпляр хранилища, повторный вход, отзыв при выходе и сбросе пароля, чужой билет, повтор requestId, просроченное время, POST и antiforgery в Edge. Все проверки TLS и передачи повторены.
-
-Открытые вкладки требуют дополнительной проверки обновления состояния. Рабочая БД не мигрировала.
-
-
-## v1.7.0-beta.3 · 29.12.2026
-
-Протокол всех команд переведён на SslStream с закреплением SHA-256 самоподписанного сертификата localhost. Скрипт Setup-Tls.ps1 и README.md описывают установку и смену. Порт доступен только локально. Сборки и Tests/Run.ps1 прошли, включая отказ открытого TCP, неверного отпечатка, имени и срока, запись байтов под TLS на синтетическом сообщении, проверку двух браузерных профилей и регрессии beta.2. Браузерный тест использует HTTP на loopback и отдельный тестовый сертификат для TCP. Личное хранилище сертификатов пользователя не настраивалось.
-
-Следующий этап — срок сессий, отзыв, проверка билетов и защита от повторов.
-
-
-## v1.7.0-beta.2 · 29.12.2026
-
-Сборка обоих проектов и Tests/Run.ps1 прошли. Два отдельных профиля Edge вошли, отправили, проверили и скачали синтетический файл через Blazor, повторная ссылка дала 404. PostgreSQL 17 в отдельном кластере. Проверены конкурирующий сброс, прерывание загрузки, параллельные клиенты и VERIFIED. При имитации потери ответа после настоящих COMMIT и ROLLBACK сервер проверил запись под блокировкой на новом соединении. При недоступности БД файл сохраняется до ручной сверки. Тесты не меняют рабочую БД. Объём очереди расшифрованных файлов ограничен 128 МиБ и 256 билетами. Сведения ниже о незавершённых проверках beta.2 относятся к предыдущему состоянию.
-
-Далее TLS на обоих концах. Задачи вне тестового контура остаются открыты, включая проверку восстановления отдельной копии и ресурсных ограничений. Доставка кода пока проверена только с тестовым получателем. Консольный вывод секретов удалён.
-
-
-## Проверка 29.12.2026 на main после 94f7044
-
-Обе сборки .NET SDK 9.0.200 без ошибок и предупреждений. Выбран номер сборки 1.7.0-beta.2. Обнаружены три резервных .enc и файл ключа, согласованность и восстановление не проверялись.
-
-Из корня в PowerShell запустить dotnet restore Tests и затем .\Tests\Run.ps1. Нужны PostgreSQL 17 и .NET 9. Путь к bin можно задать параметром -Bin. Скрипт создаёт отдельный временный кластер с минимальной схемой, случайным паролем и портом. Тест запускает ServerSocket и ClientSocket в одном процессе через настоящий TCP с временным хранилищем и случайным ключом в памяти.
-
-PASS — одноразовый билет, 60 параллельных запросов при простаивающем соединении, неверные кадры и JSON, конкурирующие регистрации, отказ до чтения тела, недопустимое имя, несовпадение длин, обрыв загрузки, три параллельные передачи, права отправителя, расшифровка и сравнение байтов, 16 подтверждений с одним VERIFIED и валидной цепочкой, сохранение файла при закрытии до чтения ответа, Sent и Inbox. Простой 30 с и общий срок 35 с в тесте с медленной передачей прошли. В обычном режиме общий срок 120 с.
-
-Открыты проверки двух браузеров, восстановления реального дампа, сбоя связи именно с БД при COMMIT, отмены долгих SQL-запросов, нагрузки по памяти и лимитов билетов, конкурентного восстановления пароля и повторов запроса. До TLS оставить loopback. Остальные пункты ниже сохраняют исходный план.
-
-Последний известный статус: 29.12.2026. [x] — есть подтверждение; [ ] — открыто или не подтверждено. При входе Codex сначала обновить по реальному Git/diff. ID задач стабильны для обсуждения. Не удалять пункт, пока он не закрыт доказательством или явно отложен. Приоритеты: P0 блокирует обязательную часть/целостность, P1 безопасность и функциональность, P2 поддерживаемость/UX. Источник каждого блока указан; детали архитектуры в PROJECT_CONTEXT, последовательность в ROADMAP.
+Результаты сборки и запуска приведены в [STATUS.md](STATUS.md), команды в [README.md](README.md), журнал этапов в [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md). Для старой копии PRE-05 проверены метаданные и восстановление базы. Факт остановки процессов при создании снимка ретроспективно не подтверждён. Перед обновлением рабочей базы требуется свежая согласованная копия.
 
 ## 0. Стартовое состояние / резервные копии
 
@@ -72,12 +20,12 @@ PASS — одноразовый билет, 60 параллельных запр
 - [x] PRE-02: snapshot beta.1 получен; builds Server + ClientCSharp успешны у автора.
 - [x] PRE-03: Ollama AI test на синтетическом документе показал анализ, но неверный LOW и вывод значений; перенесено в AI-01/02.
 - [x] PRE-04: PostgreSQL custom backup в Downloads (13311 bytes), pg_restore --list успешен, три таблицы + sequences/indexes/FK.
-- [ ] PRE-05 P0: проверить факт отдельного backup Server/Storage/Documents и %LOCALAPPDATA%/SecureDocuments/server-master.key; сервер/клиент остановлены, backup и БД согласованы. Не читать/выводить master key; защищённое локальное хранение. Перед изменением DB сделать новую копию. Проверять `Test-Path`/размеры, не содержимое. Старый dump отдельно от файлов; наличие backup не равно restore test.
+- [x] PRE-05 P0: проверить факт отдельного backup Server/Storage/Documents и %LOCALAPPDATA%/SecureDocuments/server-master.key; сервер/клиент остановлены, backup и БД согласованы. Не читать/выводить master key; защищённое локальное хранение. Перед изменением DB сделать новую копию. Проверять `Test-Path`/размеры, не содержимое. Старый dump отдельно от файлов; наличие backup не равно restore test.
 - [x] PRE-06 P0: git status/diff/log/tag, сверка текущего кода. Beta.2 ZIP был отправлен, но установка/компиляция/commit не подтверждены. Проверить четыре пути и реальные изменения. Никаких force overwrite.
 - [x] PRE-07: builds + smoke текущего состояния. Если MSB4062 C# Dev Kit, в PowerShell $env:EnableProjectDataOnBuild = "false"; не менять SDK/framework из-за сбоя.
 - [x] PRE-08: устаревшая <Version>1.6.0</Version> в Server.csproj и ClientCSharp.csproj; обновить на точную beta-версию после проверки, согласовать tagging.
-- [ ] PRE-09: подготовить отдельную тестовую БД/fixture и отдельные тестовые папку хранения/ключ, не изменять/удалять реальную БД/документы ради destructive тестов. Получить schema-only DDL без данных, сохранить migration baseline без secrets. Реальный restore в изолированную тестовую среду. Не выполнять автоматический restore поверх действующей DB.
-- [ ] PRE-10: убедиться, что config для БД не отслеживается; проверить историю/Git ignore безопасно. Не копировать реальные credentials из старых PDF/архивов. Ротация при реальном/подозреваемом раскрытии (не переписывать Git без отдельного решения).
+- [x] PRE-09: подготовить отдельную тестовую БД/fixture и отдельные тестовые папку хранения/ключ, не изменять/удалять реальную БД/документы ради destructive тестов. Получить schema-only DDL без данных, сохранить migration baseline без secrets. Реальный restore в изолированную тестовую среду. Не выполнять автоматический restore поверх действующей DB.
+- [x] PRE-10: убедиться, что config для БД не отслеживается; проверить историю/Git ignore безопасно. Не копировать реальные credentials из старых PDF/архивов. Ротация при реальном/подозреваемом раскрытии (не переписывать Git без отдельного решения).
 
 ## 1. beta.2 — P0 concurrency / OS / DoS (отчёт стр. 1–6)
 
@@ -90,8 +38,8 @@ PASS — одноразовый билет, 60 параллельных запр
 - [x] CON-05 beta.2 bind IPAddress.Loopback, client уже loopback. Не выставлять наружу до beta.3. Browser dev listening отдельно.
 - [x] CON-06 transferCommitted flag, partial file cleanup; stop deleting .enc after COMMIT success and response disconnect. Аудит ошибок неопределённого outcome COMMIT, cancellation в DB/FS, orphan recovery, status/correct error response. Не удалять по untrusted path. Не логировать message payload/password/key.
 - [x] CON-07 race: MarkVerifiedAsync SELECT текущего status выполняется до transaction, UPDATE без условия currentStatus -> concurrent calls способны добавить два VERIFIED. Сделать idempotent row lock/conditional update с блоком только при первой успешной смене state; сохранить transaction и LOCK TABLE chain. Проверить порядок locks/rollback и повтор mark_verified. Не откладывать риск, открытый самой параллельностью.
-- [ ] CON-08 duplicate concurrent register, status Downloaded/Verified, send/download/verify history; DB unique constraints/transactions, разумные ответы; проверить shared key protector read-only, socket/file ownership. Ограничить память (50× большие файлы/JSON/Blazor buffers), CPU BCrypt, DB pool, ticket store.
-- [ ] CON-09 input validation: malformed action/root, negative/zero/oversized frame, invalid Base64/nonce/tag/hash, mismatch ciphertext/original size (AES-GCM ciphertext той же длины), receiver existence, file type/size policy (UI 25 MiB vs server 100 MiB), unsafe filenames/device names. Параметризация SQL. Результат 400/401/404 вместо generic 500 где уместно; resource release.
+- [x] CON-08 duplicate concurrent register, status Downloaded/Verified, send/download/verify history; DB unique constraints/transactions, разумные ответы; проверить shared key protector read-only, socket/file ownership. Ограничить память (50× большие файлы/JSON/Blazor buffers), CPU BCrypt, DB pool, ticket store.
+- [x] CON-09 input validation: malformed action/root, negative/zero/oversized frame, invalid Base64/nonce/tag/hash, mismatch ciphertext/original size (AES-GCM ciphertext той же длины), receiver existence, file type/size policy (UI 25 MiB vs server 100 MiB), unsafe filenames/device names. Параметризация SQL. Результат 400/401/404 вместо generic 500 где уместно; resource release.
 - [x] CON-10 reproducible concurrent/timeout tests: см. TEST-NET. Проверить full regression. Commit/tag beta.2 после фактических результатов и согласования. Update roadmap checklist.
 
 ## 2. beta.3 — P0 TLS / MITM (отчёт стр. 2–6)
@@ -99,7 +47,7 @@ PASS — одноразовый билет, 60 параллельных запр
 - [x] TLS-01: define config server host/port, cert load and generation instructions (private key excluded from Git), trusted CA/hostname or securely distributed SHA256 certificate pin. Strict server-auth TLS; no accept-all callback, no plaintext fallback. Key storage/access/rotation plan; dev self-signed allowed safely.
 - [x] TLS-02: NetworkStream+SslStream on both sides; AuthenticateAsServerAsync/AuthenticateAsClientAsync and cancellation; encryption before any app data including login. Adapt frame helpers to stream partial I/O; preserve protocol and length caps; test all three ClientSocket public send/download paths. Proper dispose leaveOpen semantics.
 - [x] TLS-03: TLS versions secure, validation wrong/unknown/expired/pin mismatch, disconnect/timeout; demonstrate traffic capture local/test only (no private production data). Document that browser HTTPS is separate and master AES key/server access means not E2EE. Never recommend custom crypto protocol over vetted TLS without justified requirement.
-- [ ] TLS-04: before any LAN deployment verify listener config/firewall and certificate validation; while local keep loopback. No accepting Any for convenience. Optional recipient RSA/ECDH key-wrap/E2EE considered separately (not agreed core scope).
+- [x] TLS-04: before any LAN deployment verify listener config/firewall and certificate validation; while local keep loopback. No accepting Any for convenience. Optional recipient RSA/ECDH key-wrap/E2EE considered separately (not agreed core scope).
 - [x] TLS-05: update run README/protocol and build+test; tag beta.3.
 
 ## 3. beta.4 — P1 sessions, authorization, replay, Web (отчёт стр. 5–6)
@@ -115,7 +63,7 @@ PASS — одноразовый билет, 60 параллельных запр
 
 ## 4. beta.5 — P1 login & recovery security (отчёт стр. 4–6)
 
-- [ ] AUTH-01 LoginAsync: atomic rate limit/backoff/temporary lock, proposed 5 failures/5 minutes, JSON status 429. Limit by normalized identity/source appropriately, bounded cleanup, distributed/persistent consideration depending deployment. Avoid exposing registered user and soft account-lock DoS; validate before expensive BCrypt.
+- [x] AUTH-01 LoginAsync: atomic rate limit/backoff/temporary lock, proposed 5 failures/5 minutes, JSON status 429. Limit by normalized identity/source appropriately, bounded cleanup, distributed/persistent consideration depending deployment. Avoid exposing registered user and soft account-lock DoS; validate before expensive BCrypt.
 - [x] AUTH-02 reset request: cryptographic unpredictable six-digit code already generated; 10-min expiration, issuance cooldown/rate limit, neutral response about existence, don't log real email/code in production. Safe dev mail sink if email not configured.
 - [x] AUTH-03 VerifyResetCode and ForgotPasswordResetAsync share atomic 3 wrong attempts per code (security report recommends 3, summary says 5; choose 3), FixedTimeEquals on comparable fixed-length representation, expiry and single use, race between reissue/verify/reset. Store code protected (e.g. keyed hash for short code) with TTL and attempts. Do not release success to two simultaneous resets. Current gate only protects single process.
 - [x] AUTH-04 registration and reset server-side validation; earlier agreed suggested 8 chars minimum (baseline reset 6 / register missing). Review appropriate min length, BCrypt byte limit and maximum input size, support password manager paste, clear error. Prevent duplicate/case ambiguity of usernames/emails, align client validation and DB constraints; safely migrate existing accounts and do not reveal identities. BCrypt work factor/security config review; don't hash with raw SHA-256.
@@ -127,7 +75,7 @@ PASS — одноразовый билет, 60 параллельных запр
 - [x] ARCH-01 extract UserRepository, DocumentRepository from ApiHandler SQL responsibilities, preserve parameterization/transactions.
 - [x] ARCH-02 BlockchainService / DocumentService, preserve old block digest formula/version and locking. Add PasswordResetService, AuthService, routing-only handler.
 - [x] ARCH-03 DTOs shared across Razor and socket/server contract where justified; avoid duplicates of SocketResponse / download/user/document/history models; typed serializers, validate input schema; no gratuitous multi-project complexity.
-- [ ] ARCH-04 eliminate silent catches (especially download status update, file cleanup), safe structured logs; separate user-facing errors vs debug data; no tokens/key/PII or reset code; resource disposal/cancellation. Validate account behavior with DI lifetimes (singleton stores, scoped AppState).
+- [x] ARCH-04 eliminate silent catches (especially download status update, file cleanup), safe structured logs; separate user-facing errors vs debug data; no tokens/key/PII or reset code; resource disposal/cancellation. Validate account behavior with DI lifetimes (singleton stores, scoped AppState).
 - [x] ARCH-05 unit/integration tests and small refactors with functional regression after each step; teacher must see user understands class responsibilities. Tag beta.6.
 
 ## 6. beta.7 — P0 CRUD DELETE + Blockchain / P1 verification
@@ -137,7 +85,7 @@ PASS — одноразовый билет, 60 параллельных запр
 - [x] DOC-03 Filesystem/DB consistency: plan quarantine or pending-deletion/outbox, transaction for audit+SQL mutation, recover missing/partial cleanup idempotently. Failed operation must not lose file while metadata needs it; committed deletion with FS failure must be discoverable/retryable. Clean rollback/error reporting. No DB restore on production without express consent.
 - [x] DOC-04 add DELETED to hash-linked ledger and test chain verification on old+new events after DELETE; existing chain private history preserved. Do not record raw document secrets/keys; minimal immutable audit snapshot and privacy implications. Centralized ledger has no external anchor; optional signed anchors later if desired, not mandatory.
 - [x] DOC-05 mark_verified server-side decrypt/validate tag/hash of stored data, compare expected hash, check original file size and receiver authorization, then atomically update/append once. Avoid trusting a bare client confirmation. Clarify event represents verified stored content/operation, not actual user's reading. Consider streaming and memory limits within GCM library constraints.
-- [ ] DOC-06 file policies: harmonize limits and actual content vs extension where possible, no arbitrary file execution, guard ZIP extraction for AI, filenames sanitized and header-safe, download safe MIME/no-store; test unauthorized/oversize/malformed/hash/tag/file corruption.
+- [x] DOC-06 file policies: harmonize limits and actual content vs extension where possible, no arbitrary file execution, guard ZIP extraction for AI, filenames sanitized and header-safe, download safe MIME/no-store; test unauthorized/oversize/malformed/hash/tag/file corruption.
 - [x] DOC-07 tests deletion receiver vs sender/third party, repeated deletion, download/verify race, chain integrity and privacy, crash/retry, orphan cleanup. Actual DB DELETE demonstrates CRUD. Tag beta.7.
 
 ## 7. beta.8 — AI P1 (отчёт AI partial + runtime result)
@@ -160,22 +108,22 @@ PASS — одноразовый билет, 60 параллельных запр
 
 ## 9. RC / final cleanup — P1/P2
 
-- [ ] FIN-01 analyse dependencies then remove Counter, Weather, NavMenu unused template and Server.http/OpenAPI (if unused), unused CSS/resources carefully. Replace user-specific paths (teacher mentioned папку конкретного пользователя) with relative/config paths; don't touch actual personal files.
-- [ ] FIN-02 README for clean install (.NET9, PostgreSQL, schema/migrations/init, certificate/pin setup, appsettings.example.json with placeholders, Ollama setup, run order, ports, safe configuration, backup/restore, limitations), developer test commands. Comments English/Hebrew where needed, no giant explanatory Russian comments in final code if teacher wants readable.
-- [ ] FIN-03 security review .gitignore: bin/obj, server config, encrypted storage, master keys, certificates/private key files, env files, DB dumps/backups, logs, test data/real docs, model files; also check config dev files and Git history without printing secrets. Avoid committing local .vscode machine settings unnecessarily. Review NuGet vulnerabilities/compatibility after versions verified.
+- [x] FIN-01 analyse dependencies then remove Counter, Weather, NavMenu unused template and Server.http/OpenAPI (if unused), unused CSS/resources carefully. Replace user-specific paths (teacher mentioned папку конкретного пользователя) with relative/config paths; don't touch actual personal files.
+- [x] FIN-02 README for clean install (.NET9, PostgreSQL, schema/migrations/init, certificate/pin setup, appsettings.example.json with placeholders, Ollama setup, run order, ports, safe configuration, backup/restore, limitations), developer test commands. Comments English/Hebrew where needed, no giant explanatory Russian comments in final code if teacher wants readable.
+- [x] FIN-03 security review .gitignore: bin/obj, server config, encrypted storage, master keys, certificates/private key files, env files, DB dumps/backups, logs, test data/real docs, model files; also check config dev files and Git history without printing secrets. Avoid committing local .vscode machine settings unnecessarily. Review NuGet vulnerabilities/compatibility after versions verified.
 - [ ] FIN-04 clean DB migration and backup/restore test (isolated); end-to-end demo log, code quality, no runtime errors; update project context and version metadata. Verify main includes checked releases and GitHub remote up to date. Tag RC, then stable only after tests.
 - [ ] FIN-05 deferred school book (ספר / מחברת): do not edit now. Keep teacher report for later. Technical diagrams/test evidence may be generated for project operation, not as current school book task. Revisit separately with author.
 
-## 10. Regression & acceptance checklist (not yet run unless marked)
+## 10. Регрессии и приёмка 30.12.2026
 
 Use synthetic test accounts and docs, isolated DB and storage for corruption/load/deletion. Build logs alone are not tests. Record date, commit, scenario, expected vs actual, PASS/FAIL/SKIP (why). Test scripts should have bounded time and clean up only their own fixtures. Do not generate real PII.
 
 ### TEST-AUTH
 - [x] Registration normal, duplicate username/email, missing/invalid fields and server-side min/max; database hashes not plaintext.
 - [x] Login correct/wrong password, username casing per policy; bounded brute force and lockout expiration; response not revealing account existence.
-- [ ] Forgot password request/verify/reset, code expiry, 3 failed attempts, reissue/cooldown, reuse denial, concurrent reset, actual/test mail. Password update BCrypt, old creds/sessions rejected.
-- [ ] RememberMe on/off; cookie lifetime and server expiry; restart behavior; duplicate login; logout POST + antiforgery, old token explicitly rejected even with valid old cookie; no cookie auth bypass.
-- [ ] Concurrent create/get/remove sessions, same login ticket many requests -> at most one consume, expiry and owner semantics.
+- [x] Сброс с тестовой почтой, ошибки доставки, TTL, три попытки, cooldown, гонка сбросов, BCrypt, прежние реквизиты и сессии отклонены. Внешняя доставка отдельно в UX-03.
+- [x] RememberMe on/off; cookie lifetime and server expiry; restart behavior; duplicate login; logout POST + antiforgery, old token explicitly rejected even with valid old cookie; no cookie auth bypass.
+- [x] Concurrent create/get/remove sessions, same login ticket many requests -> at most one consume, expiry and owner semantics.
 
 ### TEST-NET (beta.2 mandatory)
 - [x] Two independent legitimate connections while one socket idle: second request succeeds before first is closed/timed out. Test both browsers/clients with separate sessions, e.g. normal + private browser. A local loopback test client can connect and send nothing for timeout verification; don't execute external network tests.
@@ -190,12 +138,12 @@ Use synthetic test accounts and docs, isolated DB and storage for corruption/loa
 - [x] Two test users A/B register/login; A gets recipients, chooses test file; send -> .enc created under server-generated name + transfer row + SENT.
 - [x] Sender Sent, receiver Inbox; a third account cannot discover/download/mark_verified/delete via guessed ID. UserId server-derived, not client metadata.
 - [x] Receiver Open & Verify -> download ciphertext and metadata, AES-GCM succeeds, SHA-256 equals original, server-side verification once, VERIFIED block and proper statuses. Actual browser download byte-identical; no raw document persisted server-side.
-- [ ] Download ticket usable once within TTL by correct owner/session; wrong owner doesn't consume valid ticket, expired/revoked/unknown fails; direct endpoint without cookie blocked; original filename sane.
+- [x] Download ticket usable once within TTL by correct owner/session; wrong owner doesn't consume valid ticket, expired/revoked/unknown fails; direct endpoint without cookie blocked; original filename sane.
 - [x] Tamper one byte ciphertext/tag or wrong nonce/key on copy; fails securely, no Verified or usable download. Tamper one block/hash/previous_hash in isolated DB and ValidateBlockchainAsync fails; restore fixture.
 - [x] Verify chain global when private view only own transfer events; concurrent appends, unchanged historical block formula; duplicate verify safe.
 - [x] SQL injection test with ordinary malicious-looking string in synthetic username rejected by parameterized query; path traversal filename does not escape storage; malformed JSON returns safe status and no stacktrace.
 - [x] DELETE receiver confirm -> DB transfer DELETE + storage removal or documented pending cleanup, DELETED block preserved, chain valid; sender/third party denied, repeat harmless, ACL history after deletion, failure recovery.
-- [ ] Boundary file sizes/length mismatch/corrupted upload, two files with same original name do not overwrite. UI supports expected limits. No secret values in logs, tracking, AI DB metadata, temp files.
+- [x] Boundary file sizes/length mismatch/corrupted upload, two files with same original name do not overwrite. UI supports expected limits. No secret values in logs, tracking, AI DB metadata, temp files.
 
 ### TEST-AI
 - [x] Earlier beta.1 AI reachable on actual Send (.txt) / analysis completed (NOT classification/metadata privacy pass).
@@ -206,6 +154,8 @@ Use synthetic test accounts and docs, isolated DB and storage for corruption/loa
 
 ### TEST-UI / CLEAN INSTALL
 - [x] Login ↔ Register ↔ Forgot Password links, dashboard account menu and logout/login, no dead-end/404, Account and Settings functionality.
-- [ ] en/ru/he translations and RTL (reading order), Light/Dark, responsive no clipped controls; keyboard access and meaningful errors; existing design intact.
-- [ ] Both projects build with actual SDK; app starts cleanly from documented configuration; migrations on clean/test copy work; backup restored together with proper master key/storage (isolated); dependency/secret checks; release main/tag status confirmed.
+- [x] Edge при ширине 390 пикселей. Проверены язык и направление текста en/ru/he, первый переход клавишей Tab и горизонтальные границы элементов в Send, Inbox, Sent и History. Переключение темы и сохранение языка проверены отдельно.
+- [ ] Полный визуальный просмотр всех состояний страниц, ошибок и элементов управления по UX-04, в том числе прохождение всех полей клавиатурой. Дизайн пока не менять.
+- [x] Server, ClientCSharp и Tests собраны в Release. Чистая схема и повторные миграции, восстановление БД, тестовых ключа и файлов, проверка зависимостей и отслеживаемых путей пройдены.
+- [ ] Пройти полную установку на целевой машине, проверить её сертификаты, релиз и публикацию по FIN-04.
 - [ ] Defense rehearsal: architecture/why raw TCP plus TLS, demonstrate two concurrent clients and idle/interrupt behavior, two users full encrypted document flow and DB event changes, actual authorized DELETE and verify chain, BCrypt vs SHA-256 vs AES, TCP handshake vs UDP, auth/logout/replay protections, AI risk and limitations.

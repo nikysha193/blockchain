@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Npgsql;
 
 namespace Server.Security;
 
@@ -19,8 +20,8 @@ public class ServerKeyProtector
 
     public ServerKeyProtector()
     {
-        masterKey =
-            LoadOrCreateMasterKey();
+        masterKey = File.ReadAllBytes(KeyPath);
+        if (masterKey.Length != MasterKeySize) throw new InvalidOperationException("Invalid master key size.");
     }
 
 
@@ -215,68 +216,22 @@ public class ServerKeyProtector
     }
 
 
-    private static byte[] LoadOrCreateMasterKey()
+    internal static string KeyPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "SecureDocuments", "server-master.key");
+
+    internal static async Task InitializeAsync(string connectionString, string documents, string keyPath)
     {
-        string localAppData =
-            Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData
-            );
-
-
-        string directory =
-            Path.Combine(
-                localAppData,
-                "SecureDocuments"
-            );
-
-
-        Directory.CreateDirectory(
-            directory
-        );
-
-
-        string keyPath =
-            Path.Combine(
-                directory,
-                "server-master.key"
-            );
-
-
-        if (File.Exists(
-                keyPath
-            ))
-        {
-            byte[] existingKey =
-                File.ReadAllBytes(
-                    keyPath
-                );
-
-
-            if (existingKey.Length !=
-                MasterKeySize)
-            {
-                throw new InvalidOperationException(
-                    "Server master key has invalid size."
-                );
-            }
-
-
-            return existingKey;
-        }
-
-
-        byte[] newKey =
-            RandomNumberGenerator.GetBytes(
-                MasterKeySize
-            );
-
-
-        File.WriteAllBytes(
-            keyPath,
-            newKey
-        );
-
-
-        return newKey;
+        await using var db = new NpgsqlConnection(connectionString);
+        await db.OpenAsync();
+        await using var check = new NpgsqlCommand("SELECT EXISTS(SELECT FROM document_transfers)", db);
+        if (await check.ExecuteScalarAsync() is true ||
+            Directory.Exists(documents) && Directory.EnumerateFiles(documents, "*.enc").Any())
+            throw new InvalidOperationException("Existing transfers found. Restore the original master key.");
+        Directory.CreateDirectory(Path.GetDirectoryName(keyPath)!);
+        using var file = new FileStream(keyPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        byte[] key = RandomNumberGenerator.GetBytes(MasterKeySize);
+        try { file.Write(key); file.Flush(true); }
+        finally { CryptographicOperations.ZeroMemory(key); }
     }
 }
