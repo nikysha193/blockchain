@@ -17,6 +17,7 @@ public class ApiHandler
 
 
     private readonly AuthService auth;
+    private readonly AccountService account;
     internal readonly PasswordResetService recovery;
 
     public ApiHandler(string connectionString, ServerKeyProtector protector, string directory)
@@ -24,6 +25,7 @@ public class ApiHandler
         this.connectionString = connectionString;
         sessionStore = new SessionStore(connectionString);
         users = new UserRepository(connectionString);
+        account = new AccountService(users, sessionStore);
         auth = new AuthService(users, sessionStore, TimeProvider.System);
         recovery = new PasswordResetService(users, TimeProvider.System) { Deliver = RecoveryMail.DeliverAsync };
         Storage = new DocumentStorage(connectionString, directory);
@@ -45,7 +47,7 @@ public class ApiHandler
             }
             var session = await sessionStore.FindAsync(token);
             return session == null ? """{"success":false,"status":401}""" :
-                JsonSerializer.Serialize(new { success = true, status = 200, userId = session.UserId });
+                JsonSerializer.Serialize(new { success = true, status = 200, userId = session.UserId, language = session.Language, dark = session.Dark });
         }
 
         if (action == "login") return await auth.LoginAsync(data);
@@ -53,13 +55,14 @@ public class ApiHandler
         if (action is "forgot_password_request" or "forgot_password_verify" or "forgot_password_reset")
             return await recovery.HandleAsync(action, data);
 
-        if (action is not ("get_users" or "get_inbox" or "get_sent" or "get_history" or "mark_verified" or "delete_document"))
+        if (action is not ("get_users" or "get_inbox" or "get_sent" or "get_history" or "mark_verified" or "delete_document" or "get_account" or "save_settings" or "change_password"))
             return AuthService.Reply(400, "Unknown action");
         string credential = AuthService.Field(data, "sessionToken");
         var current = await sessionStore.FindAsync(credential);
         if (current == null) return AuthService.Reply(401, "Invalid or expired session");
         return action switch
         {
+            "get_account" or "save_settings" or "change_password" => await account.HandleAsync(action, data, credential, current),
             "get_users" => await users.RecipientsAsync(current.UserId),
             "get_inbox" => await Documents.ListAsync(current.UserId, true),
             "get_sent" => await Documents.ListAsync(current.UserId, false),

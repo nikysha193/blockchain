@@ -43,9 +43,19 @@ internal sealed class UserRepository(string connectionString)
         return user;
     }
 
-    public async Task<bool> ReplacePasswordAsync(int userId, string oldHash, string newHash)
+    // Sign-in also locks the user before the session. Keep that order on every account update.
+    private static async Task<bool> LockAccountAsync(NpgsqlConnection db, NpgsqlTransaction tx, int id, string token)
+    {
+        await using var query = new NpgsqlCommand("SELECT id FROM users WHERE id=@id FOR UPDATE", db, tx);
+        query.Parameters.AddWithValue("id", id);
+        return await query.ExecuteScalarAsync() != null && await Server.Auth.SessionStore.LockValidAsync(db, tx, token);
+    }
+
+    public async Task<bool> ReplacePasswordAsync(int userId, string oldHash, string newHash, string? token = null)
     {
         await using var db = await OpenAsync();
+        await using var tx = await db.BeginTransactionAsync();
+        if (token != null && !await LockAccountAsync(db, tx, userId, token)) return false;
         await using var update = new NpgsqlCommand("""
             WITH changed AS (
                 UPDATE users SET password_hash=@replacement
@@ -53,11 +63,28 @@ internal sealed class UserRepository(string connectionString)
             ), revoked AS (
                 DELETE FROM user_sessions WHERE user_id IN (SELECT id FROM changed)
             ) SELECT EXISTS(SELECT FROM changed)
-            """, db);
+            """, db, tx);
         update.Parameters.AddWithValue("replacement", newHash);
         update.Parameters.AddWithValue("expected", oldHash);
         update.Parameters.AddWithValue("user", userId);
-        return await update.ExecuteScalarAsync() is true;
+        bool changed = await update.ExecuteScalarAsync() is true;
+        await tx.CommitAsync();
+        return changed;
+    }
+
+    public async Task<bool> UpdateSettingsAsync(int id, string token, string language, bool dark)
+    {
+        await using var db = await OpenAsync();
+        await using var tx = await db.BeginTransactionAsync();
+        if (!await LockAccountAsync(db, tx, id, token)) return false;
+        await using var update = new NpgsqlCommand(
+            "UPDATE users SET language=@language,dark_theme=@dark WHERE id=@id", db, tx);
+        update.Parameters.AddWithValue("id", id);
+        update.Parameters.AddWithValue("language", language);
+        update.Parameters.AddWithValue("dark", dark);
+        bool saved = await update.ExecuteNonQueryAsync() == 1;
+        await tx.CommitAsync();
+        return saved;
     }
 
     public async Task<string> RecipientsAsync(int userId)

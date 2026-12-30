@@ -1,3 +1,4 @@
+@inherits WorkspacePage
 @page "/sent"
 @rendermode InteractiveServer
 
@@ -12,29 +13,28 @@
 <PageTitle>Sent Documents</PageTitle>
 
 
-<div class="page">
+<div class="page @Theme" dir="@Direction" lang="@Language">
 
     <div class="shell">
 
         <button class="back"
                 @onclick="Back">
-            ← Dashboard
+            @L("← Dashboard","← Главная","ראשי →")
         </button>
 
 
         <div class="heading">
 
             <span>
-                OUTGOING TRANSFERS
+                @L("OUTGOING TRANSFERS","ОТПРАВЛЕННЫЕ","העברות יוצאות")
             </span>
 
             <h1>
-                Sent documents
+                @L("Sent documents","Отправленные документы","מסמכים שנשלחו")
             </h1>
 
             <p>
-                Track documents you have already sent
-                and their current verification status.
+                @L("Track documents you have already sent and their current verification status.","Проверяйте статус отправленных документов.","מעקב אחר מצב האימות של המסמכים שנשלחו.")
             </p>
 
         </div>
@@ -51,13 +51,13 @@
         @if (loading)
         {
             <div class="box">
-                Loading...
+                @L("Loading...","Загрузка…","טוען…")
             </div>
         }
         else if (documents.Count == 0)
         {
             <div class="box">
-                No sent documents yet.
+                @L("No sent documents yet.","Нет отправленных документов.","אין מסמכים שנשלחו.")
             </div>
         }
         else
@@ -74,7 +74,7 @@
                             </strong>
 
                             <small>
-                                To @document.ReceiverUsername
+                                @L("To","Кому","אל") @document.ReceiverUsername
                                 · @FormatFileSize(document.FileSize)
                                 · @document.CreatedAt
                                 <div>AI · @document.AnalysisStatus · @document.DocumentType · @document.Sensitivity @string.Join(" · ", document.Categories)</div>
@@ -214,6 +214,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await base.OnInitializedAsync();
         var state =
             await AuthenticationStateProvider
                 .GetAuthenticationStateAsync();

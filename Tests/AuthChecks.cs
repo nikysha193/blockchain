@@ -33,6 +33,15 @@ internal static class AuthChecks
             auth.LoginAsync(JsonSerializer.SerializeToElement(new { username, password = secret }));
         Task<string> Recovery(string action, string? entered = null, string? newPassword = null) =>
             reset.HandleAsync("forgot_password_" + action, JsonSerializer.SerializeToElement(new { email, code = entered, newPassword }));
+        var pickup = Directory.CreateTempSubdirectory("sd-mail-");
+        try
+        {
+            await RecoveryMail.TestPickupAsync(pickup.FullName);
+            string message = await File.ReadAllTextAsync(pickup.GetFiles("*.eml").Single().FullName);
+            Expect(message.Contains("mailbox@example.invalid") && message.Contains("Secure Documents"),
+                "local mail transport (no external delivery)");
+        }
+        finally { pickup.Delete(true); }
         Expect(Status(await Register(username, "short")) == 400 &&
             Status(await Register(username, new string('א', 37))) == 400, "registration boundaries");
         Expect(Status(await Register(username, password)) == 200 &&
@@ -41,6 +50,9 @@ internal static class AuthChecks
         Expect(failures.Count(x => Status(x) == 401) == 5 && Status(await Login(password)) == 429, "login lockout");
         clock.Now = clock.Now.AddMinutes(6);
         Expect(Status(await Login(password)) == 200, "lockout expiration");
+        var unknown = await reset.HandleAsync("forgot_password_request",
+            JsonSerializer.SerializeToElement(new { email = "absent@example.invalid" }));
+        Expect(unknown == await Recovery("request"), "neutral reset response");
         await Recovery("request");
         await Recovery("request");
         Expect(deliveries == 1, "reset issuance cooldown");

@@ -1,0 +1,18 @@
+.profile-page{min-height:100vh;display:grid;place-items:center;padding:1.5rem;background:#0b131c;color:#f1f7fa}
+.profile-card{width:100%;max-width:30rem;padding:2rem;border-radius:1.25rem;border:1px solid #7895a866;display:grid;gap:1rem;overflow-wrap:anywhere}
+.profile-card label{display:grid;gap:.5rem}
+.profile-card input:not([type=checkbox]),.profile-card select,.profile-card button{padding:.8rem;border-radius:.65rem;border:1px solid #7895a8;max-width:100%;width:100%;color:#102632;background:#f7fbfc}
+.profile-card button{background:#7ee2d9;font-weight:600}
+.profile-card a{color:inherit}
+.workspace-light:is(.page,.send-page,.profile-page){background:#f3f7fa;color:#132a36;color-scheme:light}
+.workspace-light:is(.page,.send-page) :is(.box,.card,.document-card,.block,.ai-panel,.selected-file,.file-picker,.status-message,.send-card,.panel,.heading,select,.back,.refresh,.back-button){background:#fff;color:#132a36;border-color:#adc3cc}
+.workspace-light:is(.page,.send-page) :is(p,span,h1,h2,strong,label,.doc-name,.doc-meta,.filename,.time,.hash-row,.ai-item){color:#173850}
+.workspace-light.dashboard{background:#f2f7fc;color:#112935}
+.workspace-light.dashboard :is(.header,.account-capsule,.account-actions,.nav,.brand,.hero,.feature-card){background-color:#f2f7fc;color:#112935}
+.workspace-light.dashboard :is(h1,h2,h3,p,span,button){color:#112935}
+.workspace-light.dashboard button:not(.brand,.account-toggle){background-color:#caedee}
+.workspace-dark{color-scheme:dark}
+.page .actions{flex-wrap:wrap;gap:.5rem}
+.page .actions button:not(.verify){border:1px solid #aa7171;background:transparent;border-radius:.6rem;padding:.6rem;color:inherit}
+.page [dir=auto],.page .doc-name,.page .filename,.page .hash-row,.send-page .file-info{overflow-wrap:anywhere}
+@media(max-width:600px){.profile-card{padding:1rem}.page .actions{display:flex;max-width:100%}}

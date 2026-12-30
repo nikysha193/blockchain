@@ -1,3 +1,4 @@
+@inherits WorkspacePage
 @page "/dashboard"
 @rendermode InteractiveServer
 
@@ -10,7 +11,7 @@
 <PageTitle>Secure Documents</PageTitle>
 
 
-<div class="dashboard">
+<div class="dashboard @Theme" dir="@Direction" lang="@Language">
 
     <!-- ===================================================== -->
     <!-- HEADER -->
@@ -41,19 +42,19 @@
 
             <button class="active"
                     @onclick="OpenSend">
-                Send
+                @L("Send","Отправить","שליחה")
             </button>
 
             <button @onclick="OpenInbox">
-                Inbox
+                @L("Inbox","Входящие","דואר נכנס")
             </button>
 
             <button @onclick="OpenSent">
-                Sent
+                @L("Sent","Отправленные","נשלחו")
             </button>
 
             <button @onclick="OpenHistory">
-                History
+                @L("History","История","היסטוריה")
             </button>
 
         </nav>
@@ -70,20 +71,20 @@
                     <div class="account-actions">
 
                         <button @onclick="OpenAccount">
-                            Account
+                            @L("Account","Аккаунт","חשבון")
                         </button>
 
                         <i></i>
 
                         <button @onclick="OpenSettings">
-                            Settings
+                            @L("Settings","Настройки","הגדרות")
                         </button>
 
                         <i></i>
 
                         <form method="post" action="/auth/logout">
                             <AntiforgeryToken />
-                            <button type="submit">Log out</button>
+                            <button type="submit">@L("Log out","Выйти","התנתקות")</button>
                         </form>
 
                     </div>
@@ -259,7 +260,7 @@
 
 
                         <span>
-                            PROTECTED DOCUMENT WORKSPACE
+                            @L("PROTECTED DOCUMENT WORKSPACE","ЗАЩИЩЁННЫЙ ОБМЕН ДОКУМЕНТАМИ","סביבת מסמכים מוגנת")
                         </span>
 
 
@@ -269,13 +270,12 @@
 
 
                     <h1>
-                        Send documents securely.
+                        @L("Send documents securely.","Безопасная отправка документов.","שליחת מסמכים מאובטחת.")
                     </h1>
 
 
                     <p class="hero-description">
-                        A private and reliable way to send important documents
-                        with encryption and verifiable transfer history.
+                        @L("A private and reliable way to send important documents with encryption and verifiable transfer history.","Шифрование файлов и проверяемая история передач.","הצפנת קבצים והיסטוריית העברות הניתנת לאימות.")
                     </p>
 
 
@@ -295,7 +295,7 @@
 
 
                             <span>
-                                Send a document
+                                @L("Send a document","Отправить документ","שליחת מסמך")
                             </span>
 
 
@@ -309,7 +309,7 @@
                         <button class="secondary-button"
                                 @onclick="OpenInbox">
 
-                            View inbox
+                            @L("View inbox","Открыть входящие","הצגת מסמכים שהתקבלו")
 
                         </button>
 
@@ -344,7 +344,7 @@
                             </div>
 
                             <strong>
-                                Document
+                                @L("Document","Документ","מסמך")
                             </strong>
 
                         </div>
@@ -372,7 +372,7 @@
                             </div>
 
                             <strong>
-                                Encrypted
+                                @L("Encrypted","Зашифрован","מוצפן")
                             </strong>
 
                         </div>
@@ -398,7 +398,7 @@
                             </div>
 
                             <strong>
-                                Verified
+                                @L("Verified","Проверен","אומת")
                             </strong>
 
                         </div>
@@ -419,12 +419,11 @@
                         <div class="secure-copy">
 
                             <strong>
-                                Secure transfer
+                                @L("Secure transfer","Защищённая передача","העברה מאובטחת")
                             </strong>
 
                             <p>
-                                Your document is encrypted, securely transferred
-                                and verified.
+                                @L("Your document is encrypted, securely transferred and verified.","Документ шифруется, передаётся и проверяется.","המסמך מוצפן, מועבר ומאומת.")
                             </p>
 
                         </div>
@@ -450,7 +449,7 @@
                 <span></span>
 
                 <h2>
-                    Why choose Secure Documents?
+                    @L("Why choose Secure Documents?","Возможности Secure Documents","למה לבחור ב־Secure Documents?")
                 </h2>
 
                 <span></span>
@@ -481,12 +480,11 @@
                     <div>
 
                         <h3>
-                            Privacy by design
+                            @L("Privacy by design","Конфиденциальность","פרטיות")
                         </h3>
 
                         <p>
-                            Your documents are protected
-                            with strong encryption.
+                            @L("Your documents are protected with strong encryption.","Документы защищены шифрованием.","המסמכים מוגנים בהצפנה.")
                         </p>
 
                     </div>
@@ -512,12 +510,11 @@
                     <div>
 
                         <h3>
-                            Trust and verification
+                            @L("Trust and verification","Проверка целостности","אימות שלמות")
                         </h3>
 
                         <p>
-                            Every transfer can be verified
-                            and traced in your history.
+                            @L("Every transfer can be verified and traced in your history.","Каждую передачу можно проверить в истории.","ניתן לבדוק כל העברה בהיסטוריה.")
                         </p>
 
                     </div>
@@ -544,12 +541,11 @@
                     <div>
 
                         <h3>
-                            Simple and efficient
+                            @L("Simple and efficient","Простая работа","פשוט ויעיל")
                         </h3>
 
                         <p>
-                            Send, receive and manage documents
-                            in one secure workspace.
+                            @L("Send, receive and manage documents in one secure workspace.","Отправляйте и получайте документы в одном месте.","שליחה וקבלה של מסמכים במקום אחד.")
                         </p>
 
                     </div>
@@ -1426,6 +1422,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await base.OnInitializedAsync();
         var authenticationState =
             await AuthenticationStateProvider
                 .GetAuthenticationStateAsync();
@@ -1503,19 +1500,8 @@
     }
 
 
-    private void OpenAccount()
-    {
-        // Account сделаем позже.
-    }
-
-
-    private void OpenSettings()
-    {
-        // Позже здесь будут:
-        //
-        // Theme
-        // Language
-    }
+    private void OpenAccount() => NavigationManager.NavigateTo("/account");
+    private void OpenSettings() => NavigationManager.NavigateTo("/settings");
 
 
 

@@ -1,5 +1,10 @@
 # TODO.md — рабочая очередь и тесты
 
+## v1.7.0-beta.9 · 30.12.2026
+
+Добавлены личный кабинет и сохранение языка и темы в PostgreSQL. Для смены пароля требуется текущий пароль, сессия отзывается. Миграция 006_preferences.sql проверена в отдельном кластере. Tests/Run.ps1 -WithOllama прошёл, включая два профиля Edge, мобильную ширину настроек, русский и иврит с RTL, все маршруты, подтверждение HIGH и его сброс при замене документа. Локальный транспорт почты проверен с тестовым письмом. Внешняя доставка SMTP ожидает конфигурацию и тестовый адрес. Это локальная beta.
+
+
 ## v1.7.0-beta.8 · 29.12.2026
 
 Tests/Run.ps1 -WithOllama прошёл на qwen3:1.7b. Синтетические паспорт и счёт дали HIGH. Проверены некорректная схема и неизвестные значения, ограничение DOCX, отмена, отсутствие модели через тестовый обработчик, принудительное подтверждение в Edge для неподдерживаемого формата, запись и чтение категорий. 005_analysis.sql хранит только разрешённые коды. Модель советует, сервер ей не доверяет. Данные свыше 4 МиБ или 12 000 символов не получают автоматический LOW.
@@ -101,10 +106,10 @@ PASS — одноразовый билет, 60 параллельных запр
 
 - [x] SES-01 replace GUID session token with cryptographic 32-byte random (RNG), safe encoding and hashed persistence if using DB; use immutable session identity and expiry, cleanup bounded. Login tickets RNG/TTL/cleanup also. Avoid logging/persisting raw tokens.
 - [x] SES-02 policy agreement: proposed one active session per UserId, new login invalidates previous; concurrent login atomic. Choose and enforce idle/absolute expiry (example 30 min) + RememberMe. DB persistence with hashed tokens or explicit clean reauthentication on restart. Cookie and backend session must not diverge indefinitely. Tests for old token/restart/revoke.
-- [ ] SES-03 add server logout action calling RemoveSession/revocation; revoke all sessions on password reset/change; /auth/logout move GET->POST with antiforgery, cookie SignOut, update Dashboard links/other pages; stale auth circuit gets consistent UI redirect. Logout backend first when possible; handle server unavailable without falsely claiming token invalidated.
+- [x] SES-03 add server logout action calling RemoveSession/revocation; revoke all sessions on password reset/change; /auth/logout move GET->POST with antiforgery, cookie SignOut, update Dashboard links/other pages; stale auth circuit gets consistent UI redirect. Logout backend first when possible; handle server unavailable without falsely claiming token invalidated.
 - [x] SES-04 /auth/login one-time ticket via GET is existing bridge to cookie; expiration, no referrer/cache leakage, avoid session fixation/login CSRF (review ticket issuance/binding); unreachable/invalid ticket redirects correctly, not register loop. Secure/SameSite/HttpOnly/HTTPS settings appropriate to local dev and deployment. Review auth requirements for all routes/endpoints and Blazor circuit.
 - [x] SES-05 DownloadTicket attach UserId+session; /download verify owner and current backend session before atomic consume; unauthorized caller must not invalidate owner's ticket. Enforce 5-min TTL/cleanup/per-user/global memory budget, no-store and safe content disposition; unrelated users/no cookie/wrong token blocked. Preserve endpoint CreateTicket/TryTakeTicket consistent signature in Inbox and Program.cs.
-- [ ] SES-06 actions authorization everywhere (get_users/inbox/sent/history/send/download/mark_verified/delete/future account/settings); receiver/sender identity always from authenticated server token. No access via guessed transferId. Validate on read/write and handle race with revocation/delete.
+- [x] SES-06 actions authorization everywhere (get_users/inbox/sent/history/send/download/mark_verified/delete/future account/settings); receiver/sender identity always from authenticated server token. No access via guessed transferId. Validate on read/write and handle race with revocation/delete.
 - [x] SES-07 replay after TLS: authenticated requestId + timestamp validation (teacher example 30s skew); atomic cache/DB uniqueness/idempotency for state-changing operations, bound memory and cleanup. Retry with same requestId after response loss should return original result or safe conflict, not duplicate transfer/block. Replay of old timestamp or reused requestId rejected per policy; don't claim defense against stolen token if attacker can issue fresh IDs. TLS replay considerations, no early-data for mutations if relevant.
 - [x] SES-08 test cookie/backend token lifecycle, duplicate login, password change/restart, logout CSRF, unauthorized download, replay and concurrency. Tag beta.4.
 
@@ -142,16 +147,16 @@ PASS — одноразовый билет, 60 параллельных запр
 - [x] AI-03 parse API response strictly; valid JSON schema, missing/invalid/extra fields handled conservatively (no default to safe), status distinction. Version model/config if saved; timeouts, cancel on file change/dispose/navigation, tie analysis result/confirmation to file identity/hash/generation. Use bounded extraction (first 12k chars, avoid reading entire huge files and unbounded ZIP expansion, limit XML) and handle .rtf/text/docx; PDF/image OCR optional only if resources/time and asked.
 - [x] AI-04 no sending while pending unless explicit informed skip; HIGH confirmation, MEDIUM warning, LOW ordinary, unavailable/unsupported explicit continue-without-analysis option with honest status. CanSend and handlers agree, file B cannot inherit A's confirmation. If direct TCP client bypasses advisory AI it must not affect core auth/crypto; decide whether strict business confirmation requires trusted backend validation.
 - [x] AI-05 DB migration save category/status/documentType/sensitivity (and useful audit metadata, not raw data), update DTO and Send/Inbox/Sent UI. Ensure recipient sees permitted metadata without exposing more than needed. AI remains local Ollama qwen3:1.7b.
-- [ ] AI-06 test Ollama unavailable/slow/cancelled, malformed JSON, hidden PII after truncation, prompt injections, benign vs highly sensitive, fake placeholders, unsupported types/large docx, concurrency new file, save/reload/recipient categories, no private values in DB/network logs. Tag beta.8.
+- [x] AI-06 test Ollama unavailable/slow/cancelled, malformed JSON, hidden PII after truncation, prompt injections, benign vs highly sensitive, fake placeholders, unsupported types/large docx, concurrency new file, save/reload/recipient categories, no private values in DB/network logs. Tag beta.8.
 
 ## 8. beta.9 — UX P2, user-facing functions
 
-- [ ] UX-01 implement Account (current user data, password change with authentication + session revoke). OpenAccount currently empty; don't accidentally expose other users.
-- [ ] UX-02 Settings (OpenSettings empty): en/ru/he natural phrasing incl RTL, light/dark, persist preferences; account menu opens sideways. Preserve Login/Register, dashboard and route menu.
+- [x] UX-01 implement Account (current user data, password change with authentication + session revoke). OpenAccount currently empty; don't accidentally expose other users.
+- [x] UX-02 Settings (OpenSettings empty): en/ru/he natural phrasing incl RTL, light/dark, persist preferences; account menu opens sideways. Preserve Login/Register, dashboard and route menu.
 - [ ] UX-03 real email for Forgot Password; choose provider considering free/local dev/test mode and availability, no paid external integration without user agreement. Secret storage, rate limits, error handling, neutral messages, code deliver only authorized channel. Console reset code is demo only, remove in real deployment.
 - [ ] UX-04 unify Send/Inbox/Sent/History UI, meaningful responsive sizes, useful labels, status feedback, validation and errors in all languages. Do not make new pages look like generic desktop/app; user wants credible website.
 - [ ] UX-05 DEFERRED (explicit): only when requested, refine home design wave/gradient, eliminate white scroll overscroll/cutoff, correct icon/card size and container glow, corner positioning; original reference images may need reupload. Do not slow core release. Avoid making a pixel-exact promise without reference and browser testing.
-- [ ] UX-06 regression of routes /login /register /dashboard /send /inbox /sent /history /forgot-password and account/settings/logout, wrong cookie/session restart, 3 languages and RTL, theme, mobile/desktop. Tag beta.9.
+- [x] UX-06 regression of routes /login /register /dashboard /send /inbox /sent /history /forgot-password and account/settings/logout, wrong cookie/session restart, 3 languages and RTL, theme, mobile/desktop. Tag beta.9.
 
 ## 9. RC / final cleanup — P1/P2
 
@@ -166,41 +171,41 @@ PASS — одноразовый билет, 60 параллельных запр
 Use synthetic test accounts and docs, isolated DB and storage for corruption/load/deletion. Build logs alone are not tests. Record date, commit, scenario, expected vs actual, PASS/FAIL/SKIP (why). Test scripts should have bounded time and clean up only their own fixtures. Do not generate real PII.
 
 ### TEST-AUTH
-- [ ] Registration normal, duplicate username/email, missing/invalid fields and server-side min/max; database hashes not plaintext.
-- [ ] Login correct/wrong password, username casing per policy; bounded brute force and lockout expiration; response not revealing account existence.
+- [x] Registration normal, duplicate username/email, missing/invalid fields and server-side min/max; database hashes not plaintext.
+- [x] Login correct/wrong password, username casing per policy; bounded brute force and lockout expiration; response not revealing account existence.
 - [ ] Forgot password request/verify/reset, code expiry, 3 failed attempts, reissue/cooldown, reuse denial, concurrent reset, actual/test mail. Password update BCrypt, old creds/sessions rejected.
 - [ ] RememberMe on/off; cookie lifetime and server expiry; restart behavior; duplicate login; logout POST + antiforgery, old token explicitly rejected even with valid old cookie; no cookie auth bypass.
 - [ ] Concurrent create/get/remove sessions, same login ticket many requests -> at most one consume, expiry and owner semantics.
 
 ### TEST-NET (beta.2 mandatory)
-- [ ] Two independent legitimate connections while one socket idle: second request succeeds before first is closed/timed out. Test both browsers/clients with separate sessions, e.g. normal + private browser. A local loopback test client can connect and send nothing for timeout verification; don't execute external network tests.
-- [ ] Idle socket closed after ~30s configured I/O timeout; trickle case hits overall deadline; accept loop remains live. Many bounded concurrent test connections, slots released on cancellation/disconnect.
-- [ ] Send partial frame header/body, invalid JSON/action/negative length/1MiB+ JSON/100MiB+ files; safe reject, no huge allocations/hang; malformed metadata invalid credentials before .enc file creation.
-- [ ] Interrupt upload midway, no orphan partial data and server continues; lost response after DB commit doesn't delete stored file. Retry/idempotency. Verify upload rejected before body works on actual ClientSocket without unhandled exception.
-- [ ] Simultaneous valid uploads, simultaneous verify same document -> no duplicate VERIFIED / inconsistent chain, parallel history/read/download, consistent status; DB transaction/locks correct.
+- [x] Two independent legitimate connections while one socket idle: second request succeeds before first is closed/timed out. Test both browsers/clients with separate sessions, e.g. normal + private browser. A local loopback test client can connect and send nothing for timeout verification; don't execute external network tests.
+- [x] Idle socket closed after ~30s configured I/O timeout; trickle case hits overall deadline; accept loop remains live. Many bounded concurrent test connections, slots released on cancellation/disconnect.
+- [x] Send partial frame header/body, invalid JSON/action/negative length/1MiB+ JSON/100MiB+ files; safe reject, no huge allocations/hang; malformed metadata invalid credentials before .enc file creation.
+- [x] Interrupt upload midway, no orphan partial data and server continues; lost response after DB commit doesn't delete stored file. Retry/idempotency. Verify upload rejected before body works on actual ClientSocket without unhandled exception.
+- [x] Simultaneous valid uploads, simultaneous verify same document -> no duplicate VERIFIED / inconsistent chain, parallel history/read/download, consistent status; DB transaction/locks correct.
 - [x] TLS handshake valid, wrong cert/host/pin/expiry rejected; plaintext rejected, no downgrade; test data traffic not readable; disconnect/timeout; concurrent TLS clients.
-- [ ] Replay identical state-changing requestId/timestamp rejected or idempotent; stale/out-of-window/invalid timestamp, different legitimate request accepted, cross-session isolation.
+- [x] Replay identical state-changing requestId/timestamp rejected or idempotent; stale/out-of-window/invalid timestamp, different legitimate request accepted, cross-session isolation.
 
 ### TEST-DOC
-- [ ] Two test users A/B register/login; A gets recipients, chooses test file; send -> .enc created under server-generated name + transfer row + SENT.
-- [ ] Sender Sent, receiver Inbox; a third account cannot discover/download/mark_verified/delete via guessed ID. UserId server-derived, not client metadata.
-- [ ] Receiver Open & Verify -> download ciphertext and metadata, AES-GCM succeeds, SHA-256 equals original, server-side verification once, VERIFIED block and proper statuses. Actual browser download byte-identical; no raw document persisted server-side.
+- [x] Two test users A/B register/login; A gets recipients, chooses test file; send -> .enc created under server-generated name + transfer row + SENT.
+- [x] Sender Sent, receiver Inbox; a third account cannot discover/download/mark_verified/delete via guessed ID. UserId server-derived, not client metadata.
+- [x] Receiver Open & Verify -> download ciphertext and metadata, AES-GCM succeeds, SHA-256 equals original, server-side verification once, VERIFIED block and proper statuses. Actual browser download byte-identical; no raw document persisted server-side.
 - [ ] Download ticket usable once within TTL by correct owner/session; wrong owner doesn't consume valid ticket, expired/revoked/unknown fails; direct endpoint without cookie blocked; original filename sane.
 - [x] Tamper one byte ciphertext/tag or wrong nonce/key on copy; fails securely, no Verified or usable download. Tamper one block/hash/previous_hash in isolated DB and ValidateBlockchainAsync fails; restore fixture.
 - [x] Verify chain global when private view only own transfer events; concurrent appends, unchanged historical block formula; duplicate verify safe.
-- [ ] SQL injection test with ordinary malicious-looking string in synthetic username rejected by parameterized query; path traversal filename does not escape storage; malformed JSON returns safe status and no stacktrace.
+- [x] SQL injection test with ordinary malicious-looking string in synthetic username rejected by parameterized query; path traversal filename does not escape storage; malformed JSON returns safe status and no stacktrace.
 - [x] DELETE receiver confirm -> DB transfer DELETE + storage removal or documented pending cleanup, DELETED block preserved, chain valid; sender/third party denied, repeat harmless, ACL history after deletion, failure recovery.
 - [ ] Boundary file sizes/length mismatch/corrupted upload, two files with same original name do not overwrite. UI supports expected limits. No secret values in logs, tracking, AI DB metadata, temp files.
 
 ### TEST-AI
 - [x] Earlier beta.1 AI reachable on actual Send (.txt) / analysis completed (NOT classification/metadata privacy pass).
-- [ ] Simple synthetic non-sensitive and sensitive examples; passport/bank/password/ID with fictional disclaimer escalated even if model deviates; labels safe categories, no values in persisted data.
-- [ ] HIGH requires explicit confirm, LOW/MEDIUM paths as agreed; no send while pending without explicit skip. File change cancels/stale result discarded.
+- [x] Simple synthetic non-sensitive and sensitive examples; passport/bank/password/ID with fictional disclaimer escalated even if model deviates; labels safe categories, no values in persisted data.
+- [x] HIGH requires explicit confirm, LOW/MEDIUM paths as agreed; no send while pending without explicit skip. File change cancels/stale result discarded.
 - [x] Disabled Ollama, network timeout, malformed/missing JSON, unsupported image/PDF, empty text, Unicode/RTL, large text and zip bomb fixtures; valid UNKNOWN/ERROR status and usable secure send policy.
 - [x] DB result saved and appears to permissible users in Inbox/Sent, no data leakage via model or configuration.
 
 ### TEST-UI / CLEAN INSTALL
-- [ ] Login ↔ Register ↔ Forgot Password links, dashboard account menu and logout/login, no dead-end/404, Account and Settings functionality.
+- [x] Login ↔ Register ↔ Forgot Password links, dashboard account menu and logout/login, no dead-end/404, Account and Settings functionality.
 - [ ] en/ru/he translations and RTL (reading order), Light/Dark, responsive no clipped controls; keyboard access and meaningful errors; existing design intact.
 - [ ] Both projects build with actual SDK; app starts cleanly from documented configuration; migrations on clean/test copy work; backup restored together with proper master key/storage (isolated); dependency/secret checks; release main/tag status confirmed.
 - [ ] Defense rehearsal: architecture/why raw TCP plus TLS, demonstrate two concurrent clients and idle/interrupt behavior, two users full encrypted document flow and DB event changes, actual authorized DELETE and verify chain, BCrypt vs SHA-256 vs AES, TCP handshake vs UDP, auth/logout/replay protections, AI risk and limitations.

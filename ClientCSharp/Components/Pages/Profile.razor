@@ -1,0 +1,92 @@
+@page "/account"
+@page "/settings"
+@rendermode InteractiveServer
+@inherits WorkspacePage
+@using ClientCSharp.Network
+@using System.Text.Json
+@inject NavigationManager Navigation
+
+<SessionGuard />
+<PageTitle>@Title</PageTitle>
+<section class="profile-page @Theme" dir="@Direction" lang="@Language">
+    <div class="profile-card">
+        <a href="/dashboard">@L("Dashboard","Главная","ראשי")</a>
+        <h1>@Title</h1>
+        @if (settings)
+        {
+            <label>@L("Language","Язык","שפה")
+                <select class="language" @bind="Language">
+                    <option value="en">English</option>
+                    <option value="ru">Русский</option>
+                    <option value="he">עברית</option>
+                </select>
+            </label>
+            <label><input type="checkbox" @bind="Dark" /> @L("Dark theme","Тёмная тема","מצב כהה")</label>
+            <button class="save-settings" disabled="@busy" @onclick="Save">@L("Save settings","Сохранить","שמירת הגדרות")</button>
+        }
+        else
+        {
+            <p dir="auto">@name</p>
+            <p dir="auto">@email</p>
+            <label>@L("Current password","Текущий пароль","סיסמה נוכחית")
+                <input type="password" autocomplete="current-password" @bind="password" />
+            </label>
+            <label>@L("New password (8+ characters, up to 72 UTF-8 bytes)","Новый пароль (от 8 символов, до 72 байт UTF-8)","סיסמה חדשה (לפחות 8 תווים, עד 72 בתים)")
+                <input type="password" autocomplete="new-password" @bind="replacement" />
+            </label>
+            <label>@L("Repeat password","Повторите пароль","אימות סיסמה")
+                <input type="password" autocomplete="new-password" @bind="confirmation" />
+            </label>
+            <button class="change-password" disabled="@busy" @onclick="Save">@L("Change password and sign out","Сменить пароль и выйти","שינוי סיסמה והתנתקות")</button>
+        }
+        <div role="status">@message</div>
+    </div>
+</section>
+
+@code {
+    private bool settings => new Uri(Navigation.Uri).AbsolutePath == "/settings";
+    private string Title => settings ? L("Settings","Настройки","הגדרות") : L("Account","Аккаунт","חשבון");
+    private string name = "", email = "", password = "", replacement = "", confirmation = "", message = "";
+    private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync();
+        if (string.IsNullOrEmpty(Credential)) { Navigation.NavigateTo("/login", true); return; }
+        if (!settings)
+        {
+            try
+            {
+                var result = await Request(new { action = "get_account", sessionToken = Credential });
+                name = result.GetProperty("username").GetString()!;
+                email = result.GetProperty("email").GetString()!;
+            }
+            catch { message = L("Account unavailable","Аккаунт недоступен","לא ניתן לטעון את החשבון"); }
+        }
+    }
+
+    private static async Task<JsonElement> Request(object data) =>
+        JsonSerializer.Deserialize<JsonElement>(await new ClientSocket().SendAsync(JsonSerializer.Serialize(data)));
+
+    private async Task Save()
+    {
+        if (busy) return;
+        if (!settings && replacement != confirmation)
+        {
+            message = L("Passwords do not match","Пароли не совпадают","הסיסמאות אינן תואמות");
+            return;
+        }
+        busy = true;
+        try
+        {
+            var result = settings
+                ? await Request(new { action = "save_settings", sessionToken = Credential, language = Language, dark = Dark })
+                : await Request(new { action = "change_password", sessionToken = Credential, password, newPassword = replacement });
+            if (result.GetProperty("success").GetBoolean())
+                Navigation.NavigateTo(settings ? "/dashboard" : "/login", forceLoad: true);
+            else message = L("Check your details and try again","Проверьте введённые данные","בדקו את הפרטים ונסו שוב");
+        }
+        catch { message = L("Could not save","Не удалось сохранить","השמירה נכשלה"); }
+        finally { password = replacement = confirmation = ""; busy = false; }
+    }
+}

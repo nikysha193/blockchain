@@ -1,3 +1,4 @@
+@inherits WorkspacePage
 @page "/history"
 @rendermode InteractiveServer
 
@@ -12,29 +13,28 @@
 <PageTitle>Blockchain History</PageTitle>
 
 
-<div class="page">
+<div class="page @Theme" dir="@Direction" lang="@Language">
 
     <div class="shell">
 
         <button class="back"
                 @onclick="Back">
-            ← Dashboard
+            @L("← Dashboard","← Главная","ראשי →")
         </button>
 
 
         <div class="heading">
 
             <span>
-                BLOCKCHAIN AUDIT TRAIL
+                @L("BLOCKCHAIN AUDIT TRAIL","ЖУРНАЛ СОБЫТИЙ","יומן ביקורת")
             </span>
 
             <h1>
-                Blockchain history
+                @L("Blockchain history","История блоков","היסטוריית בלוקים")
             </h1>
 
             <p>
-                Every block contains its own hash and
-                the hash of the previous block.
+                @L("Every block contains its own hash and the hash of the previous block.","Каждый блок содержит свой хеш и хеш предыдущего блока.","כל בלוק מכיל את הגיבוב שלו ושל הבלוק הקודם.")
             </p>
 
         </div>
@@ -47,13 +47,13 @@
                 @if (chainValid)
                 {
                     <span>
-                        ✓ Chain valid
+                        @L("✓ Chain valid","✓ Цепочка верна","✓ השרשרת תקינה")
                     </span>
                 }
                 else
                 {
                     <span>
-                        ✕ Chain integrity failed
+                        @L("✕ Chain integrity failed","✕ Нарушена целостность цепочки","✕ שלמות השרשרת נפגעה")
                     </span>
                 }
 
@@ -72,13 +72,13 @@
         @if (loading)
         {
             <div class="box">
-                Loading blockchain...
+                @L("Loading blockchain...","Загрузка цепочки…","טוען שרשרת…")
             </div>
         }
         else if (blocks.Count == 0)
         {
             <div class="box">
-                No blockchain blocks yet.
+                @L("No blockchain blocks yet.","В истории пока нет блоков.","אין עדיין בלוקים.")
             </div>
         }
         else
@@ -92,7 +92,7 @@
                         <div class="block-top">
 
                             <strong>
-                                Block #@block.Id
+                                @L("Block","Блок","בלוק") #@block.Id
                             </strong>
 
                             <span>
@@ -104,7 +104,7 @@
 
                         <div class="filename">
                             @block.OriginalFileName
-                            · Transfer #@block.TransferId
+                            · @L("Transfer","Передача","העברה") #@block.TransferId
                         </div>
 
 
@@ -115,7 +115,7 @@
 
                         <div class="hash-row">
                             <label>
-                                Previous
+                                @L("Previous","Предыдущий","קודם")
                             </label>
 
                             <code>
@@ -126,7 +126,7 @@
 
                         <div class="hash-row">
                             <label>
-                                Block hash
+                                @L("Block hash","Хеш блока","גיבוב הבלוק")
                             </label>
 
                             <code>
@@ -304,6 +304,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await base.OnInitializedAsync();
         var state =
             await AuthenticationStateProvider
                 .GetAuthenticationStateAsync();

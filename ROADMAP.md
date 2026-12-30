@@ -1,5 +1,10 @@
 # ROADMAP.md — Secure Documents
 
+## v1.7.0-beta.9 · 30.12.2026
+
+Добавлены личный кабинет и сохранение языка и темы в PostgreSQL. Для смены пароля требуется текущий пароль, сессия отзывается. Миграция 006_preferences.sql проверена в отдельном кластере. Tests/Run.ps1 -WithOllama прошёл, включая два профиля Edge, мобильную ширину настроек, русский и иврит с RTL, все маршруты, подтверждение HIGH и его сброс при замене документа. Локальный транспорт почты проверен с тестовым письмом. Внешняя доставка SMTP ожидает конфигурацию и тестовый адрес. Это локальная beta.
+
+
 ## v1.7.0-beta.8 · 29.12.2026
 
 Tests/Run.ps1 -WithOllama прошёл на qwen3:1.7b. Синтетические паспорт и счёт дали HIGH. Проверены некорректная схема и неизвестные значения, ограничение DOCX, отмена, отсутствие модели через тестовый обработчик, принудительное подтверждение в Edge для неподдерживаемого формата, запись и чтение категорий. 005_analysis.sql хранит только разрешённые коды. Модель советует, сервер ей не доверяет. Данные свыше 4 МиБ или 12 000 символов не получают автоматический LOW.
@@ -74,7 +79,7 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 | v1.7.0-beta.6 | Architecture Refactoring | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.7 | Document Management (DELETE/Blockchain) | Проверено локально, подробности в начале файла. |
 | v1.7.0-beta.8 | AI Integration | Проверено локально, подробности в начале файла. |
-| v1.7.0-beta.9 | User Experience (Account/Settings/Email) | План |
+| v1.7.0-beta.9 | User Experience (Account/Settings/Email) | Проверено локально, внешнее письмо ожидает проверки |
 | v1.7.0-rc.1 | Release Candidate: regression, clean install | План |
 | v1.7.0 | Stable | Только при прохождении критериев ниже. |
 
@@ -154,12 +159,12 @@ ApiHandler распределяет команды. UserRepository, AuthService,
 - [x] Исправить наблюдённые LOW вместо HIGH и leakage detectedData. Неизвестная/сбойная классификация не равно LOW; строго нормализованные категории, значения не сохранять. Правила high-risk independent от LLM. Проверить prompts и structured schema, extraction bounds, timeout/cancellation, outdated file analysis.
 - [x] HIGH — явное подтверждение; MEDIUM предупреждение; LOW обычная отправка. Если анализ выполняется — дождаться или явно продолжить без него (status записать). Привязать результат к выбранному файлу; подмена не использует старое подтверждение.
 - [x] Persist documentType/sensitivity/detectedCategories/status (при необходимости model version/confirmation) в DB migration, show in Sent/Inbox, translation of labels. AI не блокирует основной безопасный путь при отключении сервиса без понятной альтернативы; поддерживаемые file types указаны. Для политики, обязательной на уровне защиты, server-side trusted enforcement.
-- [ ] Tests benign vs sensitive, synthetic data with fictional disclaimer, unknown/malformed JSON, document prompt injection, disabled Ollama, unsupported/PDF, size caps, selecting file B while A анализируется, categories only, persistence/recipient UI. Commit/tag beta.8.
+- [x] Tests benign vs sensitive, synthetic data with fictional disclaimer, unknown/malformed JSON, document prompt injection, disabled Ollama, unsupported/PDF, size caps, selecting file B while A анализируется, categories only, persistence/recipient UI. Commit/tag beta.8.
 
 ## 10. Этап 8 — beta.9: User Experience / Account, Settings, Email
 
-- [ ] Account: показать данные текущего пользователя, изменить пароль через проверку текущего и revoke sessions; остальные изменения профиля согласовать.
-- [ ] Settings: Language en/ru/he (RTL) и light/dark, сохранить preferences, доступ через account side menu; logout корректно после смены.
+- [x] Account: показать данные текущего пользователя, изменить пароль через проверку текущего и revoke sessions; остальные изменения профиля согласовать.
+- [x] Settings: Language en/ru/he (RTL) и light/dark, сохранить preferences, доступ через account side menu; logout корректно после смены.
 - [ ] Реальная доставка reset code через безопасно конфигурируемый email provider (SMTP или другой, стоимость/провайдер согласовать). Не хранить SMTP пароль в Git, не логировать код; тестовый mail sink, обработка отказа и нейтральный ответ.
 - [ ] Единый стиль и понятные ошибки Send/Inbox/Sent/History, проверка файлов, локализация всего нового (не только CSS). Дизайн главной/волна отложены; вернуться только при явном запросе/свободном времени после основных требований. Commit/tag beta.9.
 

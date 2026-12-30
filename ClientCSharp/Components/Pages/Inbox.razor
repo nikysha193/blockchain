@@ -1,3 +1,4 @@
+@inherits WorkspacePage
 @page "/inbox"
 @rendermode InteractiveServer
 
@@ -14,10 +15,10 @@
 @inject NavigationManager NavigationManager
 
 <SessionGuard />
-<PageTitle>Inbox</PageTitle>
+<PageTitle>@L("Inbox","Входящие","דואר נכנס")</PageTitle>
 
 
-<div class="page">
+<div class="page @Theme" dir="@Direction" lang="@Language">
 
     <div class="shell">
 
@@ -25,13 +26,13 @@
 
             <button class="back"
                     @onclick="Back">
-                ← Dashboard
+                @L("← Dashboard","← Главная","ראשי →")
             </button>
 
             <button class="refresh"
                     @onclick="LoadInbox"
                     disabled="@loading">
-                Refresh
+                @L("Refresh","Обновить","רענון")
             </button>
 
         </div>
@@ -40,17 +41,15 @@
         <div class="heading">
 
             <span>
-                SECURE INBOX
+                @L("SECURE INBOX","ВХОДЯЩИЕ","דואר נכנס מאובטח")
             </span>
 
             <h1>
-                Received documents
+                @L("Received documents","Полученные документы","מסמכים שהתקבלו")
             </h1>
 
             <p>
-                Documents sent to your account.
-                Verification decrypts the file and compares
-                its SHA-256 hash with the original hash.
+                @L("Documents sent to your account. Verification decrypts the file and compares its SHA-256 hash with the original hash.","При проверке файл расшифровывается, его SHA-256 сравнивается с исходным.","האימות מפענח את הקובץ ומשווה את גיבוב SHA-256 למקור.")
             </p>
 
         </div>
@@ -67,13 +66,13 @@
         @if (loading)
         {
             <div class="empty">
-                Loading inbox...
+                @L("Loading inbox...","Загрузка входящих…","טוען מסמכים…")
             </div>
         }
         else if (documents.Count == 0)
         {
             <div class="empty">
-                No documents received yet.
+                @L("No documents received yet.","Нет входящих документов.","טרם התקבלו מסמכים.")
             </div>
         }
         else
@@ -96,7 +95,7 @@
                             </div>
 
                             <div class="doc-meta">
-                                From @document.SenderUsername
+                                @L("From","От","מאת") @document.SenderUsername
                                 · @FormatFileSize(document.FileSize)
                                 · @document.CreatedAt
                                 <div>AI · @document.AnalysisStatus · @document.DocumentType · @document.Sensitivity @string.Join(" · ", document.Categories)</div>
@@ -114,13 +113,13 @@
 
                             @if (confirmDelete == document.Id)
                             {
-                                <span>Remove from Inbox and Sent? History will remain.</span>
-                                <button class="confirm-delete" disabled="@document.Working" @onclick="() => DeleteAsync(document)">Confirm</button>
-                                <button @onclick="() => confirmDelete = 0">Cancel</button>
+                                <span>@L("Remove from Inbox and Sent? History will remain.","Удалить из входящих и отправленных? История сохранится.","למחוק מהדואר הנכנס והיוצא? ההיסטוריה תישמר.")</span>
+                                <button class="confirm-delete" disabled="@document.Working" @onclick="() => DeleteAsync(document)">@L("Confirm","Подтвердить","אישור")</button>
+                                <button @onclick="() => confirmDelete = 0">@L("Cancel","Отмена","ביטול")</button>
                             }
                             else
                             {
-                                <button class="delete" disabled="@document.Working" @onclick="() => confirmDelete = document.Id">Delete</button>
+                                <button class="delete" disabled="@document.Working" @onclick="() => confirmDelete = document.Id">@L("Delete","Удалить","מחיקה")</button>
                             }
 
                             <button class="verify"
@@ -130,13 +129,13 @@
                                 @if (document.Working)
                                 {
                                     <span>
-                                        Checking...
+                                        @L("Checking...","Проверка…","בודק…")
                                     </span>
                                 }
                                 else
                                 {
                                     <span>
-                                        Open & Verify
+                                        @L("Open & Verify","Открыть и проверить","פתיחה ואימות")
                                     </span>
                                 }
 
@@ -151,7 +150,7 @@
                                    href="@document.DownloadUrl"
                                    download
                                    data-enhance-nav="false">
-                                    Download
+                                    @L("Download","Скачать","הורדה")
                                 </a>
                             }
 
@@ -421,6 +420,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await base.OnInitializedAsync();
         var authenticationState =
             await AuthenticationStateProvider
                 .GetAuthenticationStateAsync();

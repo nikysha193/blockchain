@@ -1,3 +1,4 @@
+@inherits WorkspacePage
 @implements IDisposable
 @using SecureDocuments.Network
 @page "/send"
@@ -22,30 +23,28 @@
 <PageTitle>Send Document</PageTitle>
 
 
-<div class="send-page">
+<div class="send-page @Theme" dir="@Direction" lang="@Language">
 
     <div class="send-shell">
 
         <button class="back-button"
                 @onclick="BackToDashboard">
-            ← Dashboard
+            @L("← Dashboard","← Главная","ראשי →")
         </button>
 
 
         <div class="send-header">
 
             <span class="send-badge">
-                SECURE DOCUMENT TRANSFER
+                @L("SECURE DOCUMENT TRANSFER","ЗАЩИЩЁННАЯ ПЕРЕДАЧА","העברה מאובטחת")
             </span>
 
             <h1>
-                Send a document
+                @L("Send a document","Отправить документ","שליחת מסמך")
             </h1>
 
             <p>
-                Choose a recipient and a document.
-                The file will be hashed, encrypted and sent
-                through the project's TCP connection.
+                @L("Choose a recipient and a document. The file will be hashed, encrypted and sent through the project's TCP connection.","Выберите получателя и документ. Файл будет зашифрован и передан по TLS.","בחרו נמען ומסמך. הקובץ יוצפן ויישלח באמצעות TLS.")
             </p>
 
         </div>
@@ -56,13 +55,13 @@
             <div class="field-group">
 
                 <label>
-                    Recipient
+                    @L("Recipient","Получатель","נמען")
                 </label>
 
                 @if (loadingUsers)
                 {
                     <div class="loading-box">
-                        Loading users...
+                        @L("Loading users...","Загрузка пользователей…","טוען משתמשים…")
                     </div>
                 }
                 else
@@ -71,7 +70,7 @@
                             disabled="@sending">
 
                         <option value="0">
-                            Choose recipient
+                            @L("Choose recipient","Выберите получателя","בחירת נמען")
                         </option>
 
                         @foreach (var user in users)
@@ -90,7 +89,7 @@
             <div class="field-group">
 
                 <label>
-                    Document
+                    @L("Document","Документ","מסמך")
                 </label>
 
                 <label class="file-picker">
@@ -103,7 +102,7 @@
                     </span>
 
                     <span>
-                        Choose document
+                        @L("Choose document","Выберите документ","בחירת מסמך")
                     </span>
 
                 </label>
@@ -132,7 +131,7 @@
                     </div>
 
                     <div class="ready">
-                        Ready
+                        @L("Ready","Готово","מוכן")
                     </div>
 
                 </div>
@@ -147,7 +146,7 @@
 
                         <div>
                             <span class="ai-label">
-                                LOCAL AI SECURITY ANALYSIS
+                                @L("LOCAL AI SECURITY ANALYSIS","ЛОКАЛЬНЫЙ АНАЛИЗ ИИ","ניתוח מקומי באמצעות בינה מלאכותית")
                             </span>
 
                             <strong>
@@ -158,7 +157,7 @@
                         @if (aiAnalyzing)
                         {
                             <span class="ai-state">
-                                Analyzing...
+                                @L("Analyzing...","Идёт анализ…","מתבצע ניתוח…")
                             </span>
                         }
                         else if (aiResult != null)
@@ -174,7 +173,7 @@
                     @if (aiAnalyzing)
                     {
                         <p class="ai-muted">
-                            The local AI is checking the document for sensitive information.
+                            @L("The local AI is checking the document for sensitive information.","Локальная модель проверяет документ на наличие конфиденциальных данных.","המודל המקומי בודק אם המסמך מכיל מידע רגיש.")
                         </p>
                     }
                     else if (aiResult != null)
@@ -183,7 +182,7 @@
 
                             <div class="ai-item">
                                 <span>
-                                    Document type
+                                    @L("Document type","Тип документа","סוג מסמך")
                                 </span>
 
                                 <strong>
@@ -194,13 +193,13 @@
 
                             <div class="ai-item">
                                 <span>
-                                    Detected sensitive data
+                                    @L("Detected sensitive data","Категории данных","קטגוריות מידע")
                                 </span>
 
                                 @if (aiResult.Categories.Length == 0)
                                 {
                                     <strong>
-                                        None detected
+                                        @L("None detected","Не обнаружено","לא זוהה")
                                     </strong>
                                 }
                                 else
@@ -219,11 +218,11 @@
 
                             <div class="ai-item full">
                                 <span>
-                                    Recommendation
+                                    @L("Recommendation","Рекомендация","המלצה")
                                 </span>
 
                                 <strong>
-                                    @(aiResult.Sensitivity switch { "HIGH" => "Only share if essential.", "MEDIUM" => "Check recipient and remove unnecessary personal details.", "LOW" => "Check the document before sending.", _ => "No reliable risk assessment." })
+                                    @(aiResult.Sensitivity switch { "HIGH" => L("Only share if essential.", "Отправляйте только при необходимости.", "שתפו רק אם נדרש."), "MEDIUM" => L("Check recipient and remove unnecessary personal details.", "Проверьте получателя и удалите лишние личные данные.", "בדקו את הנמען והסירו מידע מיותר."), "LOW" => L("Check the document before sending.", "Проверьте документ перед отправкой.", "בדקו את המסמך לפני השליחה."), _ => L("No reliable risk assessment.", "Недостаточно данных для оценки.", "אין הערכת סיכון אמינה.") })
                                 </strong>
                             </div>
 
@@ -245,8 +244,8 @@
                 <label @key="selectedFile">
                     <input class="confirm-analysis" type="checkbox" @bind="confirmed" disabled="@sending" />
                     @(aiResult.Status == "ANALYZED"
-                        ? "High sensitivity. I have checked the recipient and confirm sharing."
-                        : $"Analysis incomplete ({aiResult.Status}). Send without analysis.")
+                        ? L("High sensitivity. I have checked the recipient and confirm sharing.", "Высокий риск. Я проверил получателя и подтверждаю отправку.", "רגישות גבוהה. בדקתי את הנמען ואני מאשר את השליחה.")
+                        : L("Analysis incomplete. Send without analysis.", "Анализ не завершён. Отправить без анализа.", "הניתוח לא הושלם. שליחה ללא ניתוח."))
                 </label>
             }
 
@@ -265,13 +264,13 @@
                 @if (sending)
                 {
                     <span>
-                        Encrypting and sending...
+                        @L("Encrypting and sending...","Шифрование и отправка…","מצפין ושולח…")
                     </span>
                 }
                 else
                 {
                     <span>
-                        Send securely
+                        @L("Send securely","Отправить защищённо","שליחה מאובטחת")
                     </span>
 
                     <span>
@@ -1139,6 +1138,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await base.OnInitializedAsync();
         var authenticationState =
             await AuthenticationStateProvider
                 .GetAuthenticationStateAsync();

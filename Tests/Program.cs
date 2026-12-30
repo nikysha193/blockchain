@@ -53,7 +53,7 @@ foreach (string path in Directory.GetFiles(migrations, "*.sql").Order())
 }
 
 var directory = Directory.CreateTempSubdirectory("sd-files-");
-using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(360));
 var cert = TlsChecks.Certificate();
 Environment.SetEnvironmentVariable("SD_TLS_PIN", cert.GetCertHashString(HashAlgorithmName.SHA256));
 var server = new ServerSocket(settings.ConnectionString, directory.FullName,
@@ -144,6 +144,18 @@ try
     foreach (var name in new[] { "../test", "CON.txt" })
         Check(Status(await client.SendDocumentAsync(Metadata(sender, name), source, plain.Length)) == 400 &&
             source.Position == 0, "unsafe name");
+
+    foreach (var (key, value) in new (string, object)[] {
+        ("fileSize", 0), ("fileSize", 25*1024*1024 + 1), ("fileSize", 100*1024*1024 + 1),
+        ("aesKey", "not-base64"), ("aesTag", "bad"), ("aesNonce", "bad"),
+        ("documentHash", new string('Z', 64)), ("receiverId", -1), ("confirmed", false)
+    })
+    {
+        var bad = System.Text.Json.Nodes.JsonNode.Parse(Metadata(sender))!;
+        bad[key] = System.Text.Json.Nodes.JsonValue.Create(value);
+        Check(Status(await client.SendDocumentAsync(bad.ToJsonString(), source, plain.Length)) == 400 &&
+            source.Position == 0, "preflight rejects invalid " + key);
+    }
 
     byte[] RawMetadata() => Encoding.UTF8.GetBytes(ClientSocket.Stamp(Metadata(sender)));
     foreach (int size in new[] { plain.Length - 1, plain.Length })
@@ -241,6 +253,13 @@ try
         Send(new { action = "delete_document", sessionToken, transferId = id });
     var outsider = Parse(await Send(new { action = "login", username = "charlie", password = resetRequest.newPassword }))
         .GetProperty("sessionToken").GetString()!;
+    Check(Status(await Verify(outsider)) == 404 && Status((await Download(outsider)).MetadataJson) == 404,
+        "unrelated user cannot download or verify");
+    Check(Status(await Send(new { action = "get_account", sessionToken = "invalid" })) == 401 &&
+        Parse(await Send(new { action = "get_account", sessionToken = outsider, userId = receiverId }))
+            .GetProperty("username").GetString() == "charlie", "account identity comes from session");
+    Check(Status(await Send(new { action = "login", username = "quote'--", password })) == 401,
+        "SQL metacharacters handled as data");
     Check(Status(await Delete(sender, transferId)) == 404 && Status(await Delete(outsider, transferId)) == 404,
         "sender and unrelated user cannot delete");
     string damaged = await Stored(ids[1]);
@@ -290,6 +309,10 @@ try
         Status(await Send(new { action = "session", sessionToken = newToken })) == 401, "logout revocation");
     await AuthChecks.Run(settings.ConnectionString, password);
     await AiChecks.Run();
+    var change = new { action = "change_password", sessionToken = outsider, password = resetRequest.newPassword,
+        newPassword = Guid.NewGuid().ToString("N") };
+    Check(Status(await Send(change with { password = password })) == 403 && Status(await Send(change)) == 200 &&
+        Status(await Send(new { action = "session", sessionToken = outsider })) == 401, "change password verifies and revokes");
     await BrowserFlow.Run(server.Port, password, stop.Token);
 }
 finally

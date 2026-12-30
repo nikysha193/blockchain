@@ -4,7 +4,7 @@ using Npgsql;
 
 namespace Server.Auth;
 
-public sealed record UserSession(int UserId, string Username);
+public sealed record UserSession(int UserId, string Username, string? Language, bool Dark);
 
 public sealed class SessionStore(string connectionString)
 {
@@ -40,12 +40,12 @@ public sealed class SessionStore(string connectionString)
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var query = new NpgsqlCommand("""
-            SELECT user_id, username FROM user_sessions JOIN users ON users.id=user_id
+            SELECT user_id, username, language, dark_theme FROM user_sessions JOIN users ON users.id=user_id
             WHERE token_hash=@hash AND expires_at > clock_timestamp()
             """, connection);
         query.Parameters.AddWithValue("hash", Digest(token));
         await using var reader = await query.ExecuteReaderAsync();
-        return await reader.ReadAsync() ? new UserSession(reader.GetInt32(0), reader.GetString(1)) : null;
+        return await reader.ReadAsync() ? new UserSession(reader.GetInt32(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetBoolean(3)) : null;
     }
 
     public static async Task<bool> LockValidAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string token)

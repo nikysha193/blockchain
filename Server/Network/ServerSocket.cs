@@ -117,7 +117,7 @@ public class ServerSocket
                 throw new InvalidDataException();
 
             string action = field.GetString()!;
-            if (action is "send_document" or "mark_verified" or "download_document" or "delete_document" or "change_password" or "logout")
+            if (action is "send_document" or "mark_verified" or "download_document" or "delete_document" or "change_password" or "save_settings" or "logout")
             {
                 string session = root.TryGetProperty("sessionToken", out var credential) ? credential.GetString() ?? "" : "";
                 int status = await apiHandler.sessionStore.ReserveAsync(session,
@@ -136,7 +136,7 @@ public class ServerSocket
                 await documents.DownloadAsync(wire, root, () => downloadStarted = true);
                 return;
             }
-            else if (action is "login" or "register" or "forgot_password_reset")
+            else if (action is "login" or "register" or "change_password" or "forgot_password_reset")
             {
                 await passwordSlots.WaitAsync(token);
                 try { response = await apiHandler.HandleAsync(action, root, token); }

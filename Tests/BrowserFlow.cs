@@ -46,6 +46,22 @@ internal sealed class BrowserFlow : IDisposable
             await Task.WhenAll(a.Login("alpha", password), b.Login("bravo", password));
             Console.WriteLine("PASS two independent Edge logins");
             await a.Go("/send", "select option:nth-child(2)");
+            if (Environment.GetEnvironmentVariable("SD_TEST_OLLAMA") == "1")
+            {
+                await a.Eval("""
+                    (()=>{
+                        let dt=new DataTransfer();
+                        dt.items.add(new File(['Synthetic passport number SAMPLE and bank account TEST.'],'sample.txt'));
+                        let input=document.querySelector('input[type=file]');
+                        input.files=dt.files;
+                        input.dispatchEvent(new Event('change',{bubbles:true}));
+                    })()
+                    """);
+                await a.Wait("document.querySelector('.sensitivity')?.innerText.trim()==='HIGH' && document.querySelector('.confirm-analysis')",
+                    "high sensitivity requires confirmation", attempts: 400);
+                await a.Eval("document.querySelector('.confirm-analysis').click()");
+                await a.Wait("document.querySelector('.confirm-analysis').checked", "confirm first document");
+            }
             await a.Eval("""
                 (()=>{
                     let select=document.querySelector('select');
@@ -59,7 +75,7 @@ internal sealed class BrowserFlow : IDisposable
                     return true;
                 })()
                 """);
-            await a.Wait("document.querySelector('.confirm-analysis') && document.querySelector('.send-button:disabled')", "explicit AI skip");
+            await a.Wait("document.body.innerText.includes('browser.bin') && document.querySelector('.confirm-analysis:not(:checked)') && document.querySelector('.send-button:disabled')", "explicit AI skip");
             await a.Eval("document.querySelector('.confirm-analysis').click()");
             await a.Wait("document.querySelector('.send-button:enabled')", "upload enabled");
             await a.Eval("document.querySelector('.send-button').click()");
@@ -77,12 +93,34 @@ internal sealed class BrowserFlow : IDisposable
             await b.Eval("document.querySelector('.confirm-delete').click()");
             await b.Wait("!document.body.innerText.includes('browser.bin') && document.body.innerText.includes('deleted')", "receiver delete");
             Console.WriteLine("PASS browser deletion");
+            await a.Go("/history", ".chain-state.valid");
+            await a.Wait("document.body.innerText.includes('DELETED')", "history after deletion");
+            await a.Go("/sent", ".card");
+            await a.Wait("document.body.innerText.includes('test.bin') && !document.body.innerText.includes('browser.bin')", "sender list after deletion");
+            await b.Command("Emulation.setDeviceMetricsOverride", new { width = 390, height = 844, deviceScaleFactor = 1, mobile = true });
+            await b.Go("/account", ".change-password");
+            await b.Wait("document.body.innerText.includes('bravo@example.invalid')", "account identity");
+            await b.Go("/settings", ".language");
+            await b.Eval("(()=>{let el=document.querySelector('.language');el.value='he';el.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('input[type=checkbox]').click()})()");
+            await b.Wait("document.querySelector('.workspace-light[dir=rtl]')", "RTL and light theme");
+            await b.Wait("document.documentElement.scrollWidth <= innerWidth && document.querySelector('.save-settings').getBoundingClientRect().width > 0", "mobile settings");
+            await b.Eval("document.querySelector('.save-settings').click()");
+            await b.Wait("document.querySelector('.dashboard[dir=rtl].workspace-light')", "persisted RTL");
+            await b.Go("/settings", ".language");
+            await b.Eval("(()=>{let el=document.querySelector('.language');el.value='ru';el.dispatchEvent(new Event('change',{bubbles:true}))})()");
+            await b.Wait("document.querySelector('.profile-page[lang=ru]')", "Russian");
+            await b.Eval("document.querySelector('.save-settings').click()");
+            await b.Wait("document.querySelector('.dashboard[lang=ru]')", "persisted language");
+            Console.WriteLine("PASS account, saved theme, Hebrew RTL and Russian");
             await a.Go("/dashboard", ".account-toggle");
             await a.Wait("(async()=> (await fetch('/auth/logout',{method:'POST'})).status===400)()", "logout CSRF", true);
             await a.Eval("document.querySelector('.account-toggle').click()");
             await a.Wait("document.querySelector('form[action=\"/auth/logout\"]')", "logout button");
             await a.Eval("document.querySelector('form[action=\"/auth/logout\"] button').click()");
             await a.Wait("location.pathname==='/login'", "logout redirect");
+            await a.Go("/register", "input[type=email]");
+            await a.Go("/forgot-password", "input[type=email]");
+            await a.Go("/login", "input[type=password]");
             Console.WriteLine("PASS browser antiforgery and logout");
             Console.WriteLine("PASS Edge upload, inbox, verification and byte-identical one-time download");
         }
@@ -126,9 +164,9 @@ internal sealed class BrowserFlow : IDisposable
         await Task.Delay(1200, token);
     }
 
-    private async Task Wait(string expression, string step, bool promise = false)
+    private async Task Wait(string expression, string step, bool promise = false, int attempts = 60)
     {
-        for (int i = 0; i < 60; i++)
+        for (int i = 0; i < attempts; i++)
         {
             await Task.Delay(250, token);
             if (await Eval(promise ? expression : $"Boolean({expression})")) return;

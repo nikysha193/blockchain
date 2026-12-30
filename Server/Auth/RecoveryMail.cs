@@ -5,18 +5,24 @@ namespace Server.Auth;
 
 internal static class RecoveryMail
 {
-    public static async Task DeliverAsync(string email, string code)
+    public static Task DeliverAsync(string email, string code) =>
+        SendAsync(email, $"Your recovery code is {code}. It expires in 10 minutes.", null);
+
+    internal static Task TestPickupAsync(string directory) =>
+        SendAsync("mailbox@example.invalid", "Secure Documents local delivery test.", directory);
+
+    private static async Task SendAsync(string email, string body, string? pickup)
     {
         string? host = Environment.GetEnvironmentVariable("SD_SMTP_HOST");
         string? from = Environment.GetEnvironmentVariable("SD_SMTP_FROM");
-        bool local = Environment.GetEnvironmentVariable("SD_DEV_MAIL") == "1";
+        bool local = pickup != null || Environment.GetEnvironmentVariable("SD_DEV_MAIL") == "1";
         if (!local && (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(from)))
             throw new InvalidOperationException("No recovery transport configured");
 
         using var client = new SmtpClient();
         if (local)
         {
-            var directory = Directory.CreateDirectory(Path.Combine(
+            var directory = Directory.CreateDirectory(pickup ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SecureDocuments", "TestMail"));
             client.DeliveryMethod = SmtpDeliveryMethod.SpecifiedPickupDirectory;
             client.PickupDirectoryLocation = directory.FullName;
@@ -31,7 +37,7 @@ internal static class RecoveryMail
                 client.Credentials = new NetworkCredential(user, Environment.GetEnvironmentVariable("SD_SMTP_PASSWORD"));
         }
         using var mail = new MailMessage(local ? "test@example.invalid" : from!, email,
-            "Secure Documents", $"Your recovery code is {code}. It expires in 10 minutes.");
+            "Secure Documents", body);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await client.SendMailAsync(mail, timeout.Token);
     }
